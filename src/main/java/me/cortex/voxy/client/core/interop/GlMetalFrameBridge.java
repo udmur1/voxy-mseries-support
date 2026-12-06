@@ -248,8 +248,11 @@ public final class GlMetalFrameBridge implements AutoCloseable {
     private void copy(int source, Surface target) {
         if (source == 0) throw new IllegalArgumentException("Missing Minecraft input texture");
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, source); glBindSampler(0, sampler);
-        if (glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH) != target.bridge.width()
-                || glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT) != target.bridge.height()) {
+        int sourceWidth = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH), sourceHeight = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
+        // Depth may be downsampled into a smaller input (LOD resolution): the copy samples by uv with NEAREST filtering,
+        // so each LOD pixel takes one real vanilla depth value. Lightmaps must match exactly.
+        boolean scaled = target == depthInput && sourceWidth >= target.bridge.width() && sourceHeight >= target.bridge.height();
+        if (!scaled && (sourceWidth != target.bridge.width() || sourceHeight != target.bridge.height())) {
             throw new IllegalArgumentException("Minecraft source size differs from shared input");
         }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
@@ -274,12 +277,20 @@ public final class GlMetalFrameBridge implements AutoCloseable {
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
             glDrawBuffer(GL_COLOR_ATTACHMENT0);
-            composite(framebuffer, inverseVoxy, vanilla, fog, fogColor, fade);
+            int[] output = textureSize(color);
+            composite(framebuffer, output[0], output[1], inverseVoxy, vanilla, fog, fogColor, fade);
         }
     }
 
     /** Output depth is an R32F export of the LOD depth, in Voxy's physical [0,1] range. */
     public void composite(int outputFramebuffer, Matrix4fc inverseVoxy, Matrix4fc vanilla,
+                          float[] fog, float[] fogColor, float[] fade) {
+        requireFrame();
+        composite(outputFramebuffer, colorOutput.bridge.width(), colorOutput.bridge.height(), inverseVoxy, vanilla, fog, fogColor, fade);
+    }
+
+    /** Composites over an output of any size: the LOD surfaces are upscaled with NEAREST sampling when smaller. */
+    public void composite(int outputFramebuffer, int outputWidth, int outputHeight, Matrix4fc inverseVoxy, Matrix4fc vanilla,
                           float[] fog, float[] fogColor, float[] fade) {
         requireFrame();
         if (fog.length != 4 || fogColor.length != 4 || fade.length != 4) throw new IllegalArgumentException("Expected vec4 composition parameters");
@@ -289,7 +300,7 @@ public final class GlMetalFrameBridge implements AutoCloseable {
             glEnable(GL_BLEND); glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outputFramebuffer); verifyFramebuffer();
-            glViewport(0, 0, colorOutput.bridge.width(), colorOutput.bridge.height());
+            glViewport(0, 0, outputWidth, outputHeight);
             glUseProgram(compositeProgram);
             glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_RECTANGLE, colorOutput.texture); glBindSampler(0, sampler);
             glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_RECTANGLE, depthOutput.texture); glBindSampler(1, sampler);

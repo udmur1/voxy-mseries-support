@@ -166,7 +166,8 @@ public final class MetalFrameRenderer implements AutoCloseable {
 
     private boolean resize(MDICViewport viewport, int vanillaDepth, int lightmap) {
         int[] source = GlMetalFrameBridge.textureSize(vanillaDepth), lighting = GlMetalFrameBridge.textureSize(lightmap);
-        if (source[0] != viewport.width || source[1] != viewport.height) throw new IllegalArgumentException("Metal viewport must match the Minecraft target");
+        // The viewport may be smaller than the Minecraft target (LOD resolution); the bridge scales across the difference.
+        if (viewport.width > source[0] || viewport.height > source[1]) throw new IllegalArgumentException("Metal viewport is larger than the Minecraft target");
         if (depth != null && depth.getWidth() == viewport.width && depth.getHeight() == viewport.height) {
             return bridge.resize(viewport.width, viewport.height, lighting[0], lighting[1]);
         }

@@ -245,6 +245,13 @@ public class VoxyRenderSystem {
                 height = (int) (height*factor[1]);
             }
         }
+        if (this.metal != null) {//LOD resolution: Metal renders LODs at a fraction of the screen and upscales in the composite
+            float scale = VoxyConfig.CONFIG.getLodResolution().scale;
+            if (scale < 1.0f && width > 0 && height > 0) {
+                width = Math.max(1, Math.round(width * scale));
+                height = Math.max(1, Math.round(height * scale));
+            }
+        }
         if (width == 0 || height == 0) {
             Logger.error("Viewport width or height was zero, this is bad bad bad");
             return null;

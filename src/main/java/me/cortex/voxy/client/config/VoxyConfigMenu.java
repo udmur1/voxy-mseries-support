@@ -135,6 +135,13 @@ public class VoxyConfigMenu implements ConfigEntryPoint {
                                         CFG::getSSAOMode, CFG::setSSAOMode)
                                         .setNameProvider(c->Component.translatable("voxy.config.general.ssao_mode."+c.name().toLowerCase(Locale.ROOT)))
                                         .setImpact(OptionImpact.MEDIUM)//TODO make it on igpus this is high
+                                        .setPostChangeFlags(RENDER_RELOAD),
+                                new EnumOption<>("voxy:lod_resolution",
+                                        LodResolution.class,
+                                        Component.translatable("voxy.config.general.lod_resolution"),
+                                        CFG::getLodResolution, CFG::setLodResolution)
+                                        .setNameProvider(c->Component.translatable("voxy.config.general.lod_resolution."+c.name().toLowerCase(Locale.ROOT)))
+                                        .setImpact(OptionImpact.HIGH)
                                         .setPostChangeFlags(RENDER_RELOAD)
                         ).setEnablerInherit(s->!IrisUtil.irisShadersEnabledInConfig(), ConfigState.UPDATE_ON_REBUILD)
                 ).setEnablerAND("voxy:enabled", "voxy:rendering"));

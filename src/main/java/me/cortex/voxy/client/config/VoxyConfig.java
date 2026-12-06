@@ -36,6 +36,18 @@ public class VoxyConfig {
     public String fogMode;
     public boolean dontUseSodiumBuilderThreads = false;
     public String ssaoMode;
+    public String lodResolution;
+
+    public LodResolution getLodResolution() {
+        if (this.lodResolution == null) return LodResolution.FULL;
+        try {
+            return LodResolution.valueOf(this.lodResolution.toUpperCase(Locale.ROOT));
+        } catch (Exception e) { return LodResolution.FULL; }
+    }
+
+    public void setLodResolution(LodResolution resolution) {
+        this.lodResolution = resolution.name().toLowerCase(Locale.ROOT);
+    }
 
     public SSAO.SSAOMode getSSAOMode() {
         var DEFAULT = SSAO.SSAOMode.AUTO;
