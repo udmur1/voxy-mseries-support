@@ -99,6 +99,30 @@ final class MetalWorldRenderer implements AutoCloseable {
 
     BoundRenderer bounds() { return bounds; }
 
+    /** Per cube-face viewport: frames since its last full render, and whether that render drew nothing. */
+    private final Map<Viewport<?>, int[]> faceState = new WeakHashMap<>();
+    /** An empty later face re-runs traversal every this many frames to notice when it comes into view. */
+    private static final int EMPTY_FACE_INTERVAL = 4;
+
+    /**
+     * With Cubism, most cube faces have nothing to draw yet each paid for traversal and list building every frame.
+     * A later face whose last build was empty is skipped except every EMPTY_FACE_INTERVAL frames. The first face of a
+     * frame always renders, since it alone updates the shared geometry.
+     */
+    boolean skipEmptyFace(Viewport<?> viewport) {
+        if (!CubismCompat.laterFace()) return false;
+        int[] state = faceState.get(viewport);
+        if (state == null || state[1] == 0) return false;
+        if (++state[0] >= EMPTY_FACE_INTERVAL) { state[0] = 0; return false; }
+        return true;
+    }
+
+    private void recordFace(Viewport<?> viewport) {
+        int[] state = faceState.computeIfAbsent(viewport, v -> new int[2]);
+        state[0] = 0;
+        state[1] = MetalFrameRenderer.lastBuildEmpty((MDICViewport) viewport) ? 1 : 0;
+    }
+
     /** The store whose bounds mask out the chunks that Sodium draws: the column store while FREX is active. */
     IBoundStore boundStore() {
         if (closed) throw new IllegalStateException("Metal world renderer is closed");
@@ -141,6 +165,7 @@ final class MetalWorldRenderer implements AutoCloseable {
                         traversal.doTraversal(viewport);
                     } while (frexStillHasWork());
                 }, fog, fogColor, fade, viewport.fogParameters.environmentalEnd() >= vanillaDistance, laterFace);
+        recordFace(viewport);
         uploads.tick();
         if (Boolean.getBoolean("voxy.dev.world") && viewport.frameId % 240 == 0) {
             Logger.info("Metal geometry used MiB=" + (nodes.getUsedGeometryCapacity() >> 20)

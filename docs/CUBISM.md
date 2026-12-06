@@ -33,6 +33,16 @@ No Cubism changes are needed. Use the released Cubism jar.
 - **Sodium 0.9.3**: Sodium changed `ShaderChunkRenderer.begin`/`end`. Voxy's LOD draw hook matches `end` by name, so it works on 0.9.2 and 0.9.3.
 - **Iris 1.12**: Iris replaced the uniform and pipeline API that Voxy's shader-pack integration uses. With Iris 1.12 or newer, Voxy's Iris mixins are not applied and the shader-pack pipeline stays off; Voxy still compiles against Iris 1.11.7. (Cubism 0.4.0 itself does not load with Iris 1.12 yet: its `IrisShadowRendererMixin` fails.)
 
+## Performance with Cubism
+
+With Cubism, Voxy draws every cube face each frame. On this port each Metal submit used to wait for the GPU, so the cost multiplied by six:
+
+- `MetalRenderBackend.submit()` no longer waits for the GPU; `finish()` and fences still do wherever the CPU reads GPU results. `-Dvoxy.metal.syncSubmit=true` restores the old behaviour.
+- A later cube face whose last build drew nothing is skipped except every 4th frame (it may appear up to 4 frames late when it comes into view). The first face of a frame always renders.
+- Faces with no draws skip their draw, SSAO, export and composite passes; lightmaps are copied to Metal once per frame; model uploads tick once per frame.
+
+The async submit and empty-face skipping were not run in game.
+
 ## Tested
 
 Apple Silicon, macOS, released Cubism 0.3.0 (built from `CoolpickB/Cubism` at `e7bda9c`, unmodified) in the isolated `run-metal-263` client:

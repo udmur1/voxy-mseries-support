@@ -35,7 +35,35 @@ public class MetalRenderBackend implements RenderBackend {
     public int getBufferOffsetAlignment() { return 256; }
 
     @Override
-    public void finish() { this.submit(); }
+    public void finish() {
+        this.submit();
+        // The queue runs in order: once the last committed buffer completes, all earlier ones have too.
+        if (!this.inFlight.isEmpty()) MetalNative.mtlCommandBufferWaitUntilCompleted(this.inFlight.peekLast());
+        this.retireCompleted();
+    }
+
+    /**
+     * Committed command buffers the GPU may still be running, oldest first. submit() no longer waits for them: every
+     * CPU read of GPU results goes through finish() or a fence, and command buffers retain the resources they use.
+     */
+    private final java.util.ArrayDeque<Long> inFlight = new java.util.ArrayDeque<>();
+    /** -Dvoxy.metal.syncSubmit=true restores the old wait-on-every-submit behaviour, for diagnosing. */
+    private static final boolean SYNC_SUBMIT = Boolean.getBoolean("voxy.metal.syncSubmit");
+    private static final int MAX_IN_FLIGHT = 16;
+
+    private void retireCompleted() {
+        while (!this.inFlight.isEmpty()) {
+            long buffer = this.inFlight.peekFirst();
+            int status = MetalNative.mtlCommandBufferGetStatus(buffer);
+            if (status < MetalNative.MTLCommandBufferStatusCompleted) return;
+            this.inFlight.pollFirst();
+            MetalNative.mtlRelease(buffer);
+            if (status != MetalNative.MTLCommandBufferStatusCompleted) {
+                throw new RuntimeException("Metal command buffer ended with status=" + status
+                        + " (expected " + MetalNative.MTLCommandBufferStatusCompleted + " = Completed)");
+            }
+        }
+    }
     private final long commandQueue;
     private final long sharedEvent;
     private final AtomicLong fenceCounter = new AtomicLong(1);
@@ -141,10 +169,17 @@ public class MetalRenderBackend implements RenderBackend {
         long targetValue = this.fenceCounter.getAndIncrement();
 
         if (this.activeCommandBuffer == 0) {
-            // Queue idle — every commit path on this queue waits for
-            // completion, so all previously requested work is done. CPU-signal
-            // directly instead of burning a command buffer on the event.
-            MetalNative.mtlSharedEventSetSignaledValue(this.sharedEvent, targetValue);
+            this.retireCompleted();
+            if (this.inFlight.isEmpty()) {
+                // Queue idle: all previously requested work is done. CPU-signal directly.
+                MetalNative.mtlSharedEventSetSignaledValue(this.sharedEvent, targetValue);
+            } else {
+                // Committed work may still run; signal after it, in queue order.
+                long cmdBuffer = MetalNative.mtlCommandQueueNewCommandBuffer(this.commandQueue);
+                MetalNative.mtlCommandBufferEncodeSignalEvent(cmdBuffer, this.sharedEvent, targetValue);
+                MetalNative.mtlCommandBufferCommit(cmdBuffer);
+                this.inFlight.addLast(cmdBuffer);
+            }
         } else if (this.callerPassOpen()) {
             // encodeSignalEvent is illegal while an encoder is open. Only the
             // stream-full emergency paths can land here (fence requested while
@@ -507,6 +542,7 @@ public class MetalRenderBackend implements RenderBackend {
     }
 
     public void shutdown() {
+        this.finish();
         MetalNative.mtlRelease(this.sharedEvent);
         MetalNative.mtlRelease(this.commandQueue);
         MetalNative.mtlRelease(this.device);
@@ -851,15 +887,14 @@ public class MetalRenderBackend implements RenderBackend {
         }
         this.activeBufferHasBlits = false;
         MetalNative.mtlCommandBufferCommit(this.activeCommandBuffer);
-        // Sync mode for M3: wait for completion so the smoke test can check status
-        // before the buffer is released. M5+ will move to async + per-frame fences.
-        MetalNative.mtlCommandBufferWaitUntilCompleted(this.activeCommandBuffer);
-        int status = MetalNative.mtlCommandBufferGetStatus(this.activeCommandBuffer);
-        MetalNative.mtlRelease(this.activeCommandBuffer);
+        this.inFlight.addLast(this.activeCommandBuffer);
         this.activeCommandBuffer = 0;
-        if (status != MetalNative.MTLCommandBufferStatusCompleted) {
-            throw new RuntimeException("Metal command buffer ended with status=" + status
-                    + " (expected " + MetalNative.MTLCommandBufferStatusCompleted + " = Completed)");
+        // Submitting no longer waits for the GPU (it used to, on every submit). finish() waits.
+        if (SYNC_SUBMIT) MetalNative.mtlCommandBufferWaitUntilCompleted(this.inFlight.peekLast());
+        this.retireCompleted();
+        if (this.inFlight.size() > MAX_IN_FLIGHT) {
+            MetalNative.mtlCommandBufferWaitUntilCompleted(this.inFlight.peekFirst());
+            this.retireCompleted();
         }
     }
 

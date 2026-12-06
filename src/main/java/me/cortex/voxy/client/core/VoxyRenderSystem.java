@@ -284,6 +284,11 @@ public class VoxyRenderSystem {
         if (this.metal != null) {
             // These calls stay in renderOpaque, as in the GL path, so add-ons that hook them here (Cubism swaps in a
             // bound store and a distance ring per cube face) work with Metal too.
+            if (this.metal.skipEmptyFace(viewport)) {
+                // Its distance ring still advances, so the face keeps loading while it is skipped.
+                while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
+                return;
+            }
             long devStart = me.cortex.voxy.tools.MetalDevTiming.ENABLED ? System.nanoTime() : 0;
             me.cortex.voxy.tools.MetalDevTiming.begin();
             if (!VoxyClient.disableSodiumChunkRender()) {

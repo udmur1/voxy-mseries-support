@@ -32,6 +32,7 @@ public final class MetalDevelopmentWorld {
 
     public static void tick(Minecraft client) {
         if (!Boolean.getBoolean("voxy.dev.world")) return;
+        acceptConfirmScreens(client);
         if (!FabricLoader.getInstance().isDevelopmentEnvironment()
                 || !client.gameDirectory.toPath().toAbsolutePath().normalize().getFileName().toString().equals("run-metal-263")) {
             throw new IllegalStateException("The Metal development world requires Loom's isolated run-metal-263 directory");
@@ -140,6 +141,31 @@ public final class MetalDevelopmentWorld {
             case 1800 -> { reloadPending = true; client.disconnectWithSavingScreen(); Logger.info("Metal acceptance world disconnected for reload"); }
             case 2100 -> { Screenshot.grab(client, false); Logger.info("Metal acceptance reload capture complete"); }
             case 2140 -> client.stop();
+        }
+    }
+
+    private static Object lastConfirmed;
+
+    /**
+     * Unattended runs must not stop on a yes/no screen, such as the experimental-settings warning that worlds with
+     * custom world generation (e.g. Cubism planets) show on load. Any screen holding a boolean callback is accepted.
+     */
+    private static void acceptConfirmScreens(Minecraft client) {
+        Object screen = client.gui.screen();
+        if (screen == null || screen == lastConfirmed) return;
+        for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (var field : type.getDeclaredFields()) {
+                if (!it.unimi.dsi.fastutil.booleans.BooleanConsumer.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    var callback = (it.unimi.dsi.fastutil.booleans.BooleanConsumer) field.get(screen);
+                    if (callback == null) continue;
+                    lastConfirmed = screen;
+                    Logger.info("Metal acceptance auto-confirmed " + screen.getClass().getName());
+                    callback.accept(true);
+                    return;
+                } catch (ReflectiveOperationException | RuntimeException ignored) {}
+            }
         }
     }
 

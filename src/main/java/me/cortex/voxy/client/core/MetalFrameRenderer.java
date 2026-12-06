@@ -144,6 +144,11 @@ public final class MetalFrameRenderer implements AutoCloseable {
         } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
 
+    /** True when the last build of this viewport produced no opaque, translucent or temporal draws. */
+    public static boolean lastBuildEmpty(MDICViewport viewport) {
+        return drawCount(viewport, 12) == 0 && drawCount(viewport, 16) == 0 && drawCount(viewport, 20) == 0;
+    }
+
     /** A draw count written by the last build of this viewport (opaque +12, translucent +16, temporal +20); -1 if not host-visible. */
     private static int drawCount(MDICViewport viewport, int offset) {
         if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts) {
