@@ -267,6 +267,8 @@ public final class MetalNative {
 
     /** Waits until the command buffer has completed execution. */
     public static native void mtlCommandBufferWaitUntilCompleted(long cmdBuffer);
+    /** Blocks until the command buffer is scheduled on the GPU (not completed): Apple's ordering point for IOSurface sharing with OpenGL. */
+    public static native void mtlCommandBufferWaitUntilScheduled(long cmdBuffer);
 
     /** Gets the command buffer status (0=notEnqueued, 1=enqueued, 2=committed, 3=scheduled, 4=completed, 5=error). */
     public static native int mtlCommandBufferGetStatus(long cmdBuffer);

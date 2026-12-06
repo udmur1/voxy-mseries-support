@@ -96,6 +96,16 @@ Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferWaitUntilCompl
     }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferWaitUntilScheduled(
+        JNIEnv *, jclass, jlong cmdBufHandle) {
+    @autoreleasepool {
+        if (cmdBufHandle == 0) return;
+        id<MTLCommandBuffer> cmdBuf = voxy_handle_cast<id<MTLCommandBuffer>>(cmdBufHandle);
+        [cmdBuf waitUntilScheduled];
+    }
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferGetStatus(
         JNIEnv *, jclass, jlong cmdBufHandle) {

@@ -43,6 +43,15 @@ public class MetalRenderBackend implements RenderBackend {
     }
 
     /**
+     * Commits pending work and waits only until the GPU has scheduled it, not until it completes. Apple's interop
+     * pattern for IOSurfaces shared with OpenGL: GL work issued afterwards is ordered after this Metal work on the GPU.
+     */
+    public void submitScheduled() {
+        this.submit();
+        if (!this.inFlight.isEmpty()) MetalNative.mtlCommandBufferWaitUntilScheduled(this.inFlight.peekLast());
+    }
+
+    /**
      * Committed command buffers the GPU may still be running, oldest first. submit() no longer waits for them: every
      * CPU read of GPU results goes through finish() or a fence, and command buffers retain the resources they use.
      */

@@ -187,7 +187,7 @@ public final class GlMetalFrameBridge implements AutoCloseable {
             for (int id : lights) pending |= !lightCopiedThisFrame.contains(id);
             if (pending) {
                 // Metal may still read the depth input of the previous face; cached lightmaps copied this frame are never rewritten.
-                if (copyDepth) backend.finish();
+                if (copyDepth) metalBeforeGl();
                 try (var state = new State()) {
                     rasterState(); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDepthMask(false);
                     glUseProgram(copyProgram); glUniform1i(glGetUniformLocation(copyProgram, "sourceTexture"), 0);
@@ -201,21 +201,21 @@ public final class GlMetalFrameBridge implements AutoCloseable {
                         }
                         copy(id, surface);
                     }
-                    glFinish();
+                    glBeforeMetal();
                 }
             }
             faceLights = new Surface[lights.length];
             for (int i = 0; i < lights.length; i++) faceLights[i] = lightCache.get(lights[i]);
             return true;
         }
-        backend.finish();
+        metalBeforeGl();
         try (var state = new State()) {
             rasterState(); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDepthMask(false);
             glUseProgram(copyProgram); glUniform1i(glGetUniformLocation(copyProgram, "sourceTexture"), 0);
             if (copyDepth) copy(sourceDepth, depthInput);
             copy(sourceLightmap, lightInput);
-            // Complete GL readers of last frame and GL writers of this frame before Metal uses shared storage.
-            glFinish();
+            // GL readers of last frame and GL writers of this frame come before Metal uses shared storage.
+            glBeforeMetal();
         }
         return false;
     }
@@ -283,7 +283,7 @@ public final class GlMetalFrameBridge implements AutoCloseable {
                           float[] fog, float[] fogColor, float[] fade) {
         requireFrame();
         if (fog.length != 4 || fogColor.length != 4 || fade.length != 4) throw new IllegalArgumentException("Expected vec4 composition parameters");
-        backend.finish();
+        metalBeforeGl();
         try (var state = new State(); var stack = MemoryStack.stackPush()) {
             rasterState(); glEnable(GL_DEPTH_TEST); glDepthMask(true); glDepthFunc(properties.closerEqualDepthCompare());
             glEnable(GL_BLEND); glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -301,9 +301,25 @@ public final class GlMetalFrameBridge implements AutoCloseable {
             glUniform4fv(glGetUniformLocation(compositeProgram, "fogColor"), fogColor);
             glUniform4fv(glGetUniformLocation(compositeProgram, "fadeParameters"), fade);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-            // The next Metal frame may overwrite these surfaces only after GL finishes sampling them.
-            glFinish();
+            // The next Metal frame may overwrite these surfaces only after GL samples them.
+            glBeforeMetal();
         }
+    }
+
+    /**
+     * -Dvoxy.metal.strictInteropSync=true drains the GPU at every GL/Metal handoff (glFinish, Metal waitUntilCompleted),
+     * as this bridge did before. By default it uses Apple's interop pattern for shared IOSurfaces: glFlush before
+     * Metal uses GL results, and Metal waitUntilScheduled before GL uses Metal results. That keeps the GPU ordering
+     * without blocking the CPU until all queued frame work (including Minecraft's own terrain) has finished.
+     */
+    private static final boolean STRICT_INTEROP_SYNC = Boolean.getBoolean("voxy.metal.strictInteropSync");
+
+    private void metalBeforeGl() {
+        if (STRICT_INTEROP_SYNC) backend.finish(); else backend.submitScheduled();
+    }
+
+    private static void glBeforeMetal() {
+        if (STRICT_INTEROP_SYNC) glFinish(); else glFlush();
     }
 
     private void rasterState() {

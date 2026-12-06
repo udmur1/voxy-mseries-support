@@ -41,7 +41,9 @@ With Cubism, Voxy draws every cube face each frame. On this port each Metal subm
 - A later cube face whose last build drew nothing is skipped except every 4th frame (it may appear up to 4 frames late when it comes into view). The first face of a frame always renders.
 - Faces with no draws skip their draw, SSAO, export and composite passes; lightmaps are copied to Metal once per frame; model uploads tick once per frame.
 
-The async submit and empty-face skipping were not run in game.
+- GL/Metal handoffs in the frame bridge use Apple's IOSurface interop pattern (`glFlush` before Metal reads GL results, Metal `waitUntilScheduled` before GL reads Metal results) instead of draining the GPU with `glFinish` and `waitUntilCompleted`. `-Dvoxy.metal.strictInteropSync=true` restores the old behaviour.
+
+The async submit, empty-face skipping and interop change were not run in game.
 
 ## Tested
 
