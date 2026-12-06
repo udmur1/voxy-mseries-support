@@ -30,6 +30,36 @@ public class BasicAsyncGeometryManager implements IGeometryManager {
     private final IntOpenHashSet heapRemoveUploads = new IntOpenHashSet(1024);//Any removals are added here, so that it can be properly synced
     private long usedCapacity = 0;
 
+    // Geometry ranges of removed sections are not reused right away. A renderer may draw a draw list built one frame
+    // earlier (the Metal backend does, so the CPU never waits for the GPU), and that list can still point at the old
+    // range. A range freed in result batch S is released for reuse only once the render thread applied batch S on an
+    // earlier tick than the current one (see AsyncNodeManager), so the last draw that could use it is already queued.
+    private final it.unimi.dsi.fastutil.longs.LongArrayList unpublishedFrees = new it.unimi.dsi.fastutil.longs.LongArrayList();
+    private final it.unimi.dsi.fastutil.longs.LongArrayList pendingFreePtrs = new it.unimi.dsi.fastutil.longs.LongArrayList();
+    private final it.unimi.dsi.fastutil.longs.LongArrayList pendingFreeSerials = new it.unimi.dsi.fastutil.longs.LongArrayList();
+
+    /** The frees since the last publish go out with result batch {@code serial}. */
+    public void publishFrees(long serial) {
+        for (int i = 0; i < this.unpublishedFrees.size(); i++) {
+            this.pendingFreePtrs.add(this.unpublishedFrees.getLong(i));
+            this.pendingFreeSerials.add(serial);
+        }
+        this.unpublishedFrees.clear();
+    }
+
+    /** Releases the ranges freed in result batches up to {@code reusableSerial}. Serials are published in order. */
+    public void releaseFrees(long reusableSerial) {
+        int released = 0;
+        while (released < this.pendingFreePtrs.size() && this.pendingFreeSerials.getLong(released) <= reusableSerial) {
+            this.usedCapacity -= this.allocationHeap.free(this.pendingFreePtrs.getLong(released));
+            released++;
+        }
+        if (released != 0) {
+            this.pendingFreePtrs.removeElements(0, released);
+            this.pendingFreeSerials.removeElements(0, released);
+        }
+    }
+
     public BasicAsyncGeometryManager(int maxSectionCount, long geometryCapacity) {
         this.allocationSet = new HierarchicalBitSet(maxSectionCount);
         if (geometryCapacity%GEOMETRY_ELEMENT_SIZE != 0)  throw new IllegalStateException();
@@ -94,8 +124,8 @@ public class BasicAsyncGeometryManager implements IGeometryManager {
         }
         var oldMetadata = this.sectionMetadata.set(id, null);
         int ptr = oldMetadata.geometryPtr;
-        //Free from the heap
-        this.usedCapacity -= this.allocationHeap.free(Integer.toUnsignedLong(ptr));
+        //Free from the heap once no queued draw can use it (see releaseFrees); counted as used until then
+        this.unpublishedFrees.add(Integer.toUnsignedLong(ptr));
         //Free the upload if it was uploading
         var buf = this.heapUploads.remove(ptr);
         if (buf != null) {

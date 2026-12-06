@@ -19,6 +19,10 @@ public class MDICViewport extends Viewport<MDICViewport> {
      * baseInstance values (the host indirect loop does) without another GPU wait. Only the build writes them.
      */
     public boolean drawsHostVisible;
+    /** Metal: signals when a build that did not wait for the GPU has finished; null once its results are visible. */
+    public me.cortex.voxy.client.core.gpu.IGpuFence buildFence;
+    /** Draw counts of the last host-visible build (opaque, translucent, temporal). */
+    public int opaqueDraws, translucentDraws, temporalDraws;
 
     public MDICViewport(RenderProperties properties, int maxSectionCount) {
         this(properties, maxSectionCount, null);
@@ -53,6 +57,7 @@ public class MDICViewport extends Viewport<MDICViewport> {
     @Override
     protected void delete0() {
         if (this.backend != null) this.backend.finish();
+        if (this.buildFence != null) { this.buildFence.free(); this.buildFence = null; }
         super.delete0();
         this.visibilityBuffer.free();
         this.indirectLookupBuffer.free();

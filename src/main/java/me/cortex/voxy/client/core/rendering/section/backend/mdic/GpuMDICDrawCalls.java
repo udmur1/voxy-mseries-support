@@ -92,6 +92,15 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
     }
 
     public void build(MDICViewport viewport, IGpuBuffer metadata, IGpuTexture occlusionDepth) {
+        build(viewport, metadata, occlusionDepth, true);
+    }
+
+    /**
+     * @param waitForResults wait for the GPU so the counts and per-draw values are host-visible now. Without it the
+     *                       build only commits its work with a fence; {@link #awaitResults} makes them visible later
+     *                       (the Metal frame renderer draws each list on the next frame, so the CPU never stalls).
+     */
+    public void build(MDICViewport viewport, IGpuBuffer metadata, IGpuTexture occlusionDepth, boolean waitForResults) {
         if (!properties.equals(viewport.properties)) throw new IllegalArgumentException("Viewport depth conventions differ");
         if (occlusionDepth.getWidth() != viewport.width || occlusionDepth.getHeight() != viewport.height) {
             throw new IllegalArgumentException("Occlusion depth dimensions differ from viewport");
@@ -149,11 +158,42 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
             encoder.setBuffer(5, distances, 0);
             encoder.dispatchIndirect(viewport.drawCountCallBuffer, 0);
         }
-        // Makes counts and per-draw baseInstance safe for the Metal host encoding loop.
-        backend.finish();
-        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts
-                && Integer.toUnsignedLong(MemoryUtil.memGetInt(counts.getContentsPtr() + 28)) > GpuMDICCapacity.SECTIONS) {
-            throw new IllegalStateException("Traversal render list exceeds MDIC section capacity");
+        if (viewport.buildFence != null) { viewport.buildFence.free(); viewport.buildFence = null; }
+        if (waitForResults) {
+            // Makes counts and per-draw baseInstance safe for the Metal host encoding loop.
+            long waitStart = me.cortex.voxy.tools.MetalDevTiming.ENABLED ? System.nanoTime() : 0;
+            backend.finish();
+            if (waitStart != 0) me.cortex.voxy.tools.MetalDevTiming.buildWait(System.nanoTime() - waitStart,
+                    me.cortex.voxy.client.compat.CubismCompat.laterFace());
+            publishResults(viewport);
+        } else {
+            viewport.buildFence = backend.createFence();
+            backend.submit();
+        }
+    }
+
+    /** Makes the last build's results host-visible, waiting for the GPU only if it has not finished it yet. */
+    public void awaitResults(MDICViewport viewport) {
+        if (viewport.drawsHostVisible || viewport.buildFence == null) return;
+        if (!viewport.buildFence.signaled()) {
+            long waitStart = me.cortex.voxy.tools.MetalDevTiming.ENABLED ? System.nanoTime() : 0;
+            backend.finish();
+            if (waitStart != 0) me.cortex.voxy.tools.MetalDevTiming.buildWait(System.nanoTime() - waitStart,
+                    me.cortex.voxy.client.compat.CubismCompat.laterFace());
+        }
+        viewport.buildFence.free(); viewport.buildFence = null;
+        publishResults(viewport);
+    }
+
+    private static void publishResults(MDICViewport viewport) {
+        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts) {
+            long ptr = counts.getContentsPtr();
+            if (Integer.toUnsignedLong(MemoryUtil.memGetInt(ptr + 28)) > GpuMDICCapacity.SECTIONS) {
+                throw new IllegalStateException("Traversal render list exceeds MDIC section capacity");
+            }
+            viewport.opaqueDraws = MemoryUtil.memGetInt(ptr + 12);
+            viewport.translucentDraws = MemoryUtil.memGetInt(ptr + 16);
+            viewport.temporalDraws = MemoryUtil.memGetInt(ptr + 20);
         }
         viewport.drawsHostVisible = true;
     }

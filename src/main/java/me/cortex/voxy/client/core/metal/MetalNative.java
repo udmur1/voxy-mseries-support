@@ -272,6 +272,8 @@ public final class MetalNative {
 
     /** Gets the command buffer status (0=notEnqueued, 1=enqueued, 2=committed, 3=scheduled, 4=completed, 5=error). */
     public static native int mtlCommandBufferGetStatus(long cmdBuffer);
+    /** GPU execution time of a completed command buffer, in nanoseconds (0 when unknown). */
+    public static native long mtlCommandBufferGetGpuNanos(long cmdBuffer);
 
     /**
      * Creates a blit command encoder (for copy/fill operations).

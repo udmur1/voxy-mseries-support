@@ -305,10 +305,12 @@ public class VoxyRenderSystem {
             }
             me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BOUNDS);
             this.metal.render(viewport, sourceDepthTexture, sourceColourTexture);
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.FACE_TAIL);
             while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.RING);
             // Model uploads have a per-call time budget; with Cubism this runs once per cube face, so tick once per frame.
             if (!me.cortex.voxy.client.compat.CubismCompat.laterFace()) this.metal.tickModels();
-            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.RING_MODELS);
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.MODELS);
             if (me.cortex.voxy.tools.MetalDevTiming.ENABLED) me.cortex.voxy.tools.MetalDevTiming.viewport(System.nanoTime() - devStart, net.minecraft.client.Minecraft.getInstance().getFrameTimeNs());
             return;
         }

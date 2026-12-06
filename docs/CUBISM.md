@@ -28,6 +28,7 @@ No Cubism changes are needed. Use the released Cubism jar.
   - The face's lightmap and the four neighbour lightmaps (copied through the IOSurface bridge) are bound at slots 10–14.
   - Later faces reuse the first face's vanilla depth copy instead of the frame depth that already holds earlier faces' LODs. Without the reuse, each face would treat the other faces' LODs as terrain.
   - Later faces skip the node and cleaner ticks and draw only their freshly built list, matching Cubism's GL behaviour.
+- **Experimental world prompt**: vanilla asks for a backup every time an experimental world (any Cubism planet) opens. Voxy now opens it as if "I Know What I'm Doing!" was pressed. Set `skipExperimentalWorldWarning` to `false` in Voxy's config to get the prompt back. Old pre-1.16 customized worlds still prompt.
 - **Dev tooling**: `-PmetalDevWorldPreset=cubism:cube` creates the acceptance world from a world preset. `-PmetalDevCameraPath="cmd|cmd|…"` replaces the camera stops and screenshots each stop.
 - **Dev dependencies** follow Cubism's: Fabric Loader 0.20.1, Fabric API 0.165.0+26.3, Sodium mc26.3-0.9.3. Cubism requires Loader ≥ 0.20.1.
 - **Sodium 0.9.3**: Sodium changed `ShaderChunkRenderer.begin`/`end`. Voxy's LOD draw hook matches `end` by name, so it works on 0.9.2 and 0.9.3.
@@ -43,6 +44,7 @@ With Cubism, Voxy draws every cube face each frame. On this port each Metal subm
 
 - GL/Metal handoffs in the frame bridge use Apple's IOSurface interop pattern (`glFlush` before Metal reads GL results, Metal `waitUntilScheduled` before GL reads Metal results) instead of draining the GPU with `glFinish` and `waitUntilCompleted`. `-Dvoxy.metal.strictInteropSync=true` restores the old behaviour.
 
+- **No GPU wait per face.** A Metal System Trace showed the GPU idle about half of each frame: the CPU waited for every face's draw-list build before drawing it, so CPU and GPU took turns. Each face now draws the list built on its previous frame (finished long ago) and builds the next one without waiting. Freed LOD geometry is reused only after one more applied update batch, so those lists stay valid. Newly visible sections appear one frame later. `-Dvoxy.metal.syncDraws=true` restores the old order. Measured in the dev client on a copy of a Cubism world at 3456×2168, render distance 14, LOD distance 128 chunks: Voxy's time per frame went from about 20 ms to about 10 ms at ground level.
 - Each cube face used to wait for the GPU five times: after the draw-list prep, after the draw-list build, and before each of the three terrain layers. It now waits once, after the build, because only the build writes what the CPU reads.
 - **LOD resolution** (Voxy settings, Metal only): renders the LODs at 100%, 75%, 50% or 25% of the screen resolution and upscales them in the composite. Vanilla chunks stay at full resolution. The vanilla depth is downsampled with nearest sampling, and the LOD colour and depth are upscaled the same way, so LOD edges look blockier at lower settings. On a 3456×2168 screen 75% is about 2592×1626 and 50% is 1728×1084.
 

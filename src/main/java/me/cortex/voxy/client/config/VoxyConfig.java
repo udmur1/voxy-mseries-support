@@ -30,6 +30,8 @@ public class VoxyConfig {
     public boolean enabled = true;
     public boolean enableRendering = true;
     public boolean ingestEnabled = true;
+    /** Open experimental worlds (e.g. Cubism planets) without vanilla's backup prompt. */
+    public boolean skipExperimentalWorldWarning = true;
     public float sectionRenderDistance = 16;
     public int serviceThreads = (int) Math.max(CpuLayout.getCoreCount()/1.5, 1);
     public float subDivisionSize = 64;

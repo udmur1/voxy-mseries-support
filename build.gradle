@@ -189,6 +189,7 @@ loom {
                 if (project.hasProperty(prop)) vmArg "-Dvoxy.dev.${key}=${project.property(prop) ?: 'true'}"
             }
             if (project.hasProperty('metalDevSyncTiming')) vmArg '-Dvoxy.dev.syncTiming=true'
+            if (project.hasProperty('metalDevJfr')) vmArg "-XX:StartFlightRecording=filename=${project.property('metalDevJfr')},settings=profile"
             if (project.hasProperty('metalDevCameraPath')) vmArg "-Dvoxy.dev.cameraPath=${project.property('metalDevCameraPath')}"
             if (project.hasProperty('metalDevExistingWorld')) {
                 vmArg '-Dvoxy.dev.world=true'

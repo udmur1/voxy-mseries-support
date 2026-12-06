@@ -66,6 +66,7 @@ public class MetalRenderBackend implements RenderBackend {
             int status = MetalNative.mtlCommandBufferGetStatus(buffer);
             if (status < MetalNative.MTLCommandBufferStatusCompleted) return;
             this.inFlight.pollFirst();
+            if (me.cortex.voxy.tools.MetalDevTiming.ENABLED) me.cortex.voxy.tools.MetalDevTiming.gpu(buffer, MetalNative.mtlCommandBufferGetGpuNanos(buffer));
             MetalNative.mtlRelease(buffer);
             if (status != MetalNative.MTLCommandBufferStatusCompleted) {
                 throw new RuntimeException("Metal command buffer ended with status=" + status
@@ -897,6 +898,7 @@ public class MetalRenderBackend implements RenderBackend {
         this.activeBufferHasBlits = false;
         MetalNative.mtlCommandBufferCommit(this.activeCommandBuffer);
         this.inFlight.addLast(this.activeCommandBuffer);
+        if (me.cortex.voxy.tools.MetalDevTiming.ENABLED) me.cortex.voxy.tools.MetalDevTiming.committed(this.activeCommandBuffer);
         this.activeCommandBuffer = 0;
         // Submitting no longer waits for the GPU (it used to, on every submit). finish() waits.
         if (SYNC_SUBMIT) MetalNative.mtlCommandBufferWaitUntilCompleted(this.inFlight.peekLast());
