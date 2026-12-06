@@ -80,6 +80,9 @@ public class AsyncNodeManager {
     private final IntOpenHashSet cleanerIdResetClear = new IntOpenHashSet();//Tells the cleaner if it needs to clear the id to 0, or reset the id to the current frame
 
     private boolean needsWaitForSync = false;
+    // Result batch serials for the geometry free delay (BasicAsyncGeometryManager#releaseFrees).
+    private long nextResultSerial = 1;
+    private volatile long appliedResultSerial = 0, reusableResultSerial = 0;
 
     public AsyncNodeManager(int maxNodeCount, IGeometryData geometryData, RenderGenerationService renderService) {
         this(maxNodeCount, geometryData, renderService, null, UploadStream.getInstance());
@@ -212,6 +215,7 @@ public class AsyncNodeManager {
         }
 
 
+        this.geometryManager.releaseFrees(this.reusableResultSerial);
         int workDone = 0;
 
         {
@@ -396,6 +400,7 @@ public class AsyncNodeManager {
         if (prev == null) {
             this.needsWaitForSync = false;
             results = this.getMakeResultObject();
+            results.serial = this.nextResultSerial++;
             //Clear old data (if it exists), create a new result set
             results.tlnDelta.addAll(this.tlnIdChange);
             this.tlnIdChange.clear();
@@ -492,6 +497,7 @@ public class AsyncNodeManager {
             }
         }
 
+        this.geometryManager.publishFrees(results.serial);
         results.geometrySectionCount = this.geometryManager.getSectionCount();
         results.usedGeometry = this.geometryManager.getGeometryUsedBytes();
         results.currentMaxNodeId = this.manager.getCurrentMaxNodeId();
@@ -512,14 +518,22 @@ public class AsyncNodeManager {
 
     private IntConsumer tlnAddCallback; private IntConsumer tlnRemoveCallback;
     //Render thread synchronization
+    // Upstream Voxy's signature; add-ons compiled against it (e.g. Cubism) hook this exact call in the GL pipeline.
+    public void tick(me.cortex.voxy.client.core.gl.GlBuffer nodeBuffer, NodeCleaner cleaner) {
+        this.tick((IGpuBuffer) nodeBuffer, cleaner);
+    }
+
     public void tick(IGpuBuffer nodeBuffer, NodeCleaner cleaner) {//TODO: dont pass nodeBuffer here??, do something else thats better
         if (this.uncaughtException != null) {
             throw new RuntimeException(this.uncaughtException);//Propagate internal exception
         }
+        // Batches applied on an earlier tick are drawn by now; their freed geometry may be reused (worker thread).
+        this.reusableResultSerial = this.appliedResultSerial;
         var results = (SyncResults)RESULT_HANDLE.getAndSet(this, null);//Acquire the results
         if (results == null) {//There are no new results to process, return
             return;
         }
+        this.appliedResultSerial = results.serial;
 
         //top level node add/remove
         if (!results.tlnDelta.isEmpty()) {
@@ -809,6 +823,7 @@ public class AsyncNodeManager {
 
         //Node id updates + size
         private int currentMaxNodeId;// the id of the ending of the node ids
+        private long serial;
 
         //TLN add/rem
         private final IntOpenHashSet tlnDelta = new IntOpenHashSet();

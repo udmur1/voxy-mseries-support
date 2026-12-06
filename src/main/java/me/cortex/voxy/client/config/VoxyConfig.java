@@ -30,12 +30,26 @@ public class VoxyConfig {
     public boolean enabled = true;
     public boolean enableRendering = true;
     public boolean ingestEnabled = true;
+    /** Open experimental worlds (e.g. Cubism planets) without vanilla's backup prompt. */
+    public boolean skipExperimentalWorldWarning = true;
     public float sectionRenderDistance = 16;
     public int serviceThreads = (int) Math.max(CpuLayout.getCoreCount()/1.5, 1);
     public float subDivisionSize = 64;
     public String fogMode;
     public boolean dontUseSodiumBuilderThreads = false;
     public String ssaoMode;
+    public String lodResolution;
+
+    public LodResolution getLodResolution() {
+        if (this.lodResolution == null) return LodResolution.FULL;
+        try {
+            return LodResolution.valueOf(this.lodResolution.toUpperCase(Locale.ROOT));
+        } catch (Exception e) { return LodResolution.FULL; }
+    }
+
+    public void setLodResolution(LodResolution resolution) {
+        this.lodResolution = resolution.name().toLowerCase(Locale.ROOT);
+    }
 
     public SSAO.SSAOMode getSSAOMode() {
         var DEFAULT = SSAO.SSAOMode.AUTO;

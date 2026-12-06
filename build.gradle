@@ -183,6 +183,14 @@ loom {
             runDir 'run-metal-263'
             vmArg '-Dvoxy.backend=metal'
             if (project.hasProperty('metalDevWorld') || project.hasProperty('metalDevPreparation')) vmArg '-Dvoxy.dev.world=true'
+            if (project.hasProperty('metalDevWorldPreset')) vmArg "-Dvoxy.dev.worldPreset=${project.property('metalDevWorldPreset')}"
+            ['renderDistance', 'lodDistance', 'serviceThreads', 'fullscreen', 'disableLod'].each { key ->
+                def prop = 'metalDev' + key.capitalize()
+                if (project.hasProperty(prop)) vmArg "-Dvoxy.dev.${key}=${project.property(prop) ?: 'true'}"
+            }
+            if (project.hasProperty('metalDevSyncTiming')) vmArg '-Dvoxy.dev.syncTiming=true'
+            if (project.hasProperty('metalDevJfr')) vmArg "-XX:StartFlightRecording=filename=${project.property('metalDevJfr')},settings=profile"
+            if (project.hasProperty('metalDevCameraPath')) vmArg "-Dvoxy.dev.cameraPath=${project.property('metalDevCameraPath')}"
             if (project.hasProperty('metalDevExistingWorld')) {
                 vmArg '-Dvoxy.dev.world=true'
                 vmArg "-Dvoxy.dev.existingWorld=${project.property('metalDevExistingWorld')}"

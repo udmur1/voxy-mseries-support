@@ -37,5 +37,11 @@
   "voxy.config.general.ssao_mode.auto": "Auto",
   "voxy.config.general.ssao_mode.basic": "Basic",
   "voxy.config.general.ssao_mode.better": "Better",
-  "voxy.config.general.ssao_mode.best": "Best"
+  "voxy.config.general.ssao_mode.best": "Best",
+  "voxy.config.general.lod_resolution": "LOD Resolution",
+  "voxy.config.general.lod_resolution.tooltip": "Resolution the distant LODs are drawn at, relative to the screen (Metal renderer). Lower is faster and slightly softer; nearby terrain stays at full resolution",
+  "voxy.config.general.lod_resolution.full": "100%",
+  "voxy.config.general.lod_resolution.three_quarters": "75%",
+  "voxy.config.general.lod_resolution.half": "50%",
+  "voxy.config.general.lod_resolution.quarter": "25%"
 }

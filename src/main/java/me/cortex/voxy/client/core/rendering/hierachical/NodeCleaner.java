@@ -69,6 +69,11 @@ public class NodeCleaner {
         this.outputBuffer = output;
     }
 
+    // Upstream Voxy's signature; add-ons compiled against it (e.g. Cubism) hook this exact call in the GL pipeline.
+    public void tick(GlBuffer nodeDataBuffer) {
+        this.tick((IGpuBuffer) nodeDataBuffer);
+    }
+
     public void tick(IGpuBuffer nodeDataBuffer) {
         this.visibilityId++;
         if (this.nodeManager != null && this.shouldCleanGeometry()) {

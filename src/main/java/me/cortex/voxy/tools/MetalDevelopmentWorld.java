@@ -20,8 +20,19 @@ public final class MetalDevelopmentWorld {
     private static boolean preparationInterrupted;
     private MetalDevelopmentWorld() {}
 
+    /** -Dvoxy.dev.worldPreset=namespace:id creates the acceptance world from a data-pack world preset (e.g. cubism:cube). */
+    private static java.util.function.Function<net.minecraft.core.HolderLookup.Provider, net.minecraft.world.level.levelgen.WorldDimensions> developmentDimensions() {
+        String preset = System.getProperty("voxy.dev.worldPreset");
+        if (preset == null || preset.isBlank()) return WorldPresets::createNormalWorldDimensions;
+        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.WORLD_PRESET,
+                net.minecraft.resources.Identifier.parse(preset));
+        Logger.info("Metal acceptance world uses world preset " + preset);
+        return registries -> registries.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET).getOrThrow(key).value().createWorldDimensions();
+    }
+
     public static void tick(Minecraft client) {
         if (!Boolean.getBoolean("voxy.dev.world")) return;
+        acceptConfirmScreens(client);
         if (!FabricLoader.getInstance().isDevelopmentEnvironment()
                 || !client.gameDirectory.toPath().toAbsolutePath().normalize().getFileName().toString().equals("run-metal-263")) {
             throw new IllegalStateException("The Metal development world requires Loom's isolated run-metal-263 directory");
@@ -41,6 +52,12 @@ public final class MetalDevelopmentWorld {
                 if (chunks < 20 || chunks > 128) throw new IllegalArgumentException("Development LOD radius outside 20..128 chunks");
                 VoxyConfig.CONFIG.sectionRenderDistance = chunks / 32f;
             }
+            // Reproduce a player's settings: -Dvoxy.dev.renderDistance, lodDistance, serviceThreads, fullscreen, disableLod.
+            if (Integer.getInteger("voxy.dev.renderDistance") != null) client.options.renderDistance().set(Integer.getInteger("voxy.dev.renderDistance"));
+            if (System.getProperty("voxy.dev.lodDistance") != null) VoxyConfig.CONFIG.sectionRenderDistance = Float.parseFloat(System.getProperty("voxy.dev.lodDistance"));
+            if (Integer.getInteger("voxy.dev.serviceThreads") != null) VoxyConfig.CONFIG.serviceThreads = Integer.getInteger("voxy.dev.serviceThreads");
+            if (Boolean.getBoolean("voxy.dev.disableLod")) VoxyConfig.CONFIG.enableRendering = false;
+            if (Boolean.getBoolean("voxy.dev.fullscreen")) client.getWindow().setWindowed(1728, 1084);// 3456x2168 pixels on a 2x Retina display
             String existing = System.getProperty("voxy.dev.existingWorld");
             if (existing != null) {
                 if (existing.isBlank() || !java.nio.file.Path.of(existing).getFileName().toString().equals(existing)
@@ -54,7 +71,7 @@ public final class MetalDevelopmentWorld {
             Logger.info("Creating new Metal acceptance world " + name);
             client.createWorldOpenFlows().createFreshLevel(name,
                     new LevelSettings(name, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT, true, WorldDataConfiguration.DEFAULT),
-                    new WorldOptions(263L, false, false), WorldPresets::createNormalWorldDimensions, client.gui.screen());
+                    new WorldOptions(263L, false, false), developmentDimensions(), client.gui.screen());
             return;
         }
         if (reloadPending && client.level == null) {
@@ -67,7 +84,7 @@ public final class MetalDevelopmentWorld {
         }
         if (client.level == null || client.player == null || client.getConnection() == null || client.gui.overlay() != null) return;
         worldTicks++;
-        if (System.getProperty("voxy.dev.existingWorld") != null) {
+        if (System.getProperty("voxy.dev.existingWorld") != null && System.getProperty("voxy.dev.cameraPath") == null) {
             if (Boolean.getBoolean("voxy.dev.lodBenchmark")) {
                 MetalLodBenchmark.tick(client, worldTicks);
                 return;
@@ -105,6 +122,12 @@ public final class MetalDevelopmentWorld {
             if (worldTicks > 1800) throw new IllegalStateException("Preparation test timed out");
             return;
         }
+        if (System.getProperty("voxy.dev.cameraPath") != null && (worldTicks == 300 || worldTicks == 600 || worldTicks == 900 || worldTicks == 1200)) {
+            Screenshot.grab(client, false);
+        }
+        // Average over the second half of each camera stop, after loading settles.
+        if (worldTicks % 300 == 170) MetalDevTiming.report("warmup", client.getFps());
+        if (worldTicks % 300 == 290) MetalDevTiming.report("stop " + (worldTicks / 300), client.getFps());
         switch (worldTicks) {
             case 20 -> { client.getConnection().sendCommand("gamemode spectator"); command(client, 0); }
             case 320 -> command(client, 128);
@@ -113,7 +136,7 @@ public final class MetalDevelopmentWorld {
             case 1220 -> command(client, 0);
             case 1400 -> { Screenshot.grab(client, false); VoxyConfig.CONFIG.enableRendering = false; client.levelExtractor.allChanged(); Logger.info("Metal acceptance LOD disabled for comparison"); }
             case 1420 -> { Screenshot.grab(client, false); VoxyConfig.CONFIG.enableRendering = true; client.levelExtractor.allChanged(); Logger.info("Metal acceptance LOD enabled"); }
-            case 1520 -> { Screenshot.grab(client, false); client.getWindow().setWindowed(960, 600); Logger.info("Metal acceptance resize"); }
+            case 1520 -> { Screenshot.grab(client, false); if (!Boolean.getBoolean("voxy.dev.fullscreen")) client.getWindow().setWindowed(960, 600); Logger.info("Metal acceptance resize"); }
             case 1720 -> { Screenshot.grab(client, false); Logger.info("Metal acceptance capture complete"); }
             case 1800 -> { reloadPending = true; client.disconnectWithSavingScreen(); Logger.info("Metal acceptance world disconnected for reload"); }
             case 2100 -> { Screenshot.grab(client, false); Logger.info("Metal acceptance reload capture complete"); }
@@ -121,7 +144,47 @@ public final class MetalDevelopmentWorld {
         }
     }
 
+    private static Object lastConfirmed;
+
+    /**
+     * Unattended runs must not stop on a yes/no screen, such as the experimental-settings warning that worlds with
+     * custom world generation (e.g. Cubism planets) show on load. Any screen holding a boolean callback is accepted.
+     */
+    private static void acceptConfirmScreens(Minecraft client) {
+        Object screen = client.gui.screen();
+        if (screen == null || screen == lastConfirmed) return;
+        for (Class<?> type = screen.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+            for (var field : type.getDeclaredFields()) {
+                if (!it.unimi.dsi.fastutil.booleans.BooleanConsumer.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    var callback = (it.unimi.dsi.fastutil.booleans.BooleanConsumer) field.get(screen);
+                    if (callback == null) continue;
+                    lastConfirmed = screen;
+                    Logger.info("Metal acceptance auto-confirmed " + screen.getClass().getName());
+                    callback.accept(true);
+                    return;
+                } catch (ReflectiveOperationException | RuntimeException ignored) {}
+            }
+        }
+    }
+
+    private static int cameraStep;
+
+    /**
+     * -Dvoxy.dev.cameraPath="cmd|cmd|..." replaces the default camera stops with these commands (one per stop,
+     * repeating), and screenshots shortly before each next stop. Relative teleports suit worlds whose spawn is not
+     * near the origin, such as Cubism's cube planets.
+     */
     private static void command(Minecraft client, int z) {
+        String path = System.getProperty("voxy.dev.cameraPath");
+        if (path != null && !path.isBlank()) {
+            String[] stops = path.split("\\|");
+            String stop = stops[cameraStep++ % stops.length].trim();
+            client.getConnection().sendCommand(stop.startsWith("/") ? stop.substring(1) : stop);
+            Logger.info("Metal acceptance camera command: " + stop);
+            return;
+        }
         client.getConnection().sendCommand("tp @s 0 150 " + z + " 0 30");
         Logger.info("Metal acceptance camera at z=" + z);
     }

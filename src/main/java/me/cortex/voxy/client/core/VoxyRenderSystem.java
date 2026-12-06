@@ -245,6 +245,13 @@ public class VoxyRenderSystem {
                 height = (int) (height*factor[1]);
             }
         }
+        if (this.metal != null) {//LOD resolution: Metal renders LODs at a fraction of the screen and upscales in the composite
+            float scale = VoxyConfig.CONFIG.getLodResolution().scale;
+            if (scale < 1.0f && width > 0 && height > 0) {
+                width = Math.max(1, Math.round(width * scale));
+                height = Math.max(1, Math.round(height * scale));
+            }
+        }
         if (width == 0 || height == 0) {
             Logger.error("Viewport width or height was zero, this is bad bad bad");
             return null;
@@ -281,7 +288,32 @@ public class VoxyRenderSystem {
             throw new IllegalStateException("Source depth texture cannot be 0");
         }
 
-        if (this.metal != null) { this.metal.render(viewport, sourceDepthTexture, sourceColourTexture); return; }
+        if (this.metal != null) {
+            // These calls stay in renderOpaque, as in the GL path, so add-ons that hook them here (Cubism swaps in a
+            // bound store and a distance ring per cube face) work with Metal too.
+            if (this.metal.skipEmptyFace(viewport)) {
+                // Its distance ring still advances, so the face keeps loading while it is skipped.
+                while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
+                return;
+            }
+            long devStart = me.cortex.voxy.tools.MetalDevTiming.ENABLED ? System.nanoTime() : 0;
+            me.cortex.voxy.tools.MetalDevTiming.begin();
+            if (!VoxyClient.disableSodiumChunkRender()) {
+                this.metal.bounds().render(viewport, this.metal.boundStore());
+            } else {
+                viewport.depthBoundingBuffer.clear(this.properties.inverseClearDepth());
+            }
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BOUNDS);
+            this.metal.render(viewport, sourceDepthTexture, sourceColourTexture);
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.FACE_TAIL);
+            while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.RING);
+            // Model uploads have a per-call time budget; with Cubism this runs once per cube face, so tick once per frame.
+            if (!me.cortex.voxy.client.compat.CubismCompat.laterFace()) this.metal.tickModels();
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.MODELS);
+            if (me.cortex.voxy.tools.MetalDevTiming.ENABLED) me.cortex.voxy.tools.MetalDevTiming.viewport(System.nanoTime() - devStart, net.minecraft.client.Minecraft.getInstance().getFrameTimeNs());
+            return;
+        }
 
         TimingStatistics.resetSamplers();
 

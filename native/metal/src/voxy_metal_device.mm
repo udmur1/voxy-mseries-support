@@ -96,6 +96,27 @@ Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferWaitUntilCompl
     }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferWaitUntilScheduled(
+        JNIEnv *, jclass, jlong cmdBufHandle) {
+    @autoreleasepool {
+        if (cmdBufHandle == 0) return;
+        id<MTLCommandBuffer> cmdBuf = voxy_handle_cast<id<MTLCommandBuffer>>(cmdBufHandle);
+        [cmdBuf waitUntilScheduled];
+    }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferGetGpuNanos(
+        JNIEnv *, jclass, jlong cmdBufHandle) {
+    @autoreleasepool {
+        if (cmdBufHandle == 0) return 0;
+        id<MTLCommandBuffer> cmdBuf = voxy_handle_cast<id<MTLCommandBuffer>>(cmdBufHandle);
+        CFTimeInterval start = [cmdBuf GPUStartTime], end = [cmdBuf GPUEndTime];
+        return end > start ? (jlong)((end - start) * 1e9) : 0;
+    }
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_me_cortex_voxy_client_core_metal_MetalNative_mtlCommandBufferGetStatus(
         JNIEnv *, jclass, jlong cmdBufHandle) {

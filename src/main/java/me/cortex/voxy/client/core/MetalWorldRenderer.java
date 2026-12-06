@@ -1,6 +1,7 @@
 package me.cortex.voxy.client.core;
 
 import me.cortex.voxy.client.VoxyClient;
+import me.cortex.voxy.client.compat.CubismCompat;
 import me.cortex.voxy.client.config.VoxyConfig;
 import me.cortex.voxy.client.core.metal.MetalRenderBackend;
 import me.cortex.voxy.client.core.model.*;
@@ -38,6 +39,7 @@ final class MetalWorldRenderer implements AutoCloseable {
     private HierarchicalOcclusionTraverser traversal;
     private BasicSectionGeometryData geometry;
     private BoundRenderer bounds;
+    private StreamedBoundStore.MetalDefault addonStores;
     private ColumnStreamedBoundStore columns;
     private MetalFrameRenderer frames;
     private final List<AutoCloseable> resources = new ArrayList<>();
@@ -49,6 +51,14 @@ final class MetalWorldRenderer implements AutoCloseable {
             backend = new MetalRenderBackend(); resources.add(backend::shutdown);
             uploads = new UploadStream(backend, 64L << 20); resources.add(uploads);
             downloads = new DownloadStream(backend, 4L << 20); resources.add(downloads);
+            // Bound stores that add-ons create with upstream's constructor (Cubism: one per cube face) live on this
+            // backend, and are freed with it.
+            addonStores = new StreamedBoundStore.MetalDefault(backend, uploads);
+            StreamedBoundStore.setMetalDefault(addonStores);
+            resources.add(() -> {
+                if (StreamedBoundStore.getMetalDefault() == addonStores) StreamedBoundStore.setMetalDefault(null);
+                addonStores.freeAdopted();
+            });
             int mip = ((TextureAtlas)Minecraft.getInstance().getTextureManager().getTexture(
                     Identifier.fromNamespaceAndPath("minecraft", "textures/atlas/blocks.png"))).maxMipLevel;
             var store = new ModelStore(backend, uploads, mip);
@@ -87,13 +97,45 @@ final class MetalWorldRenderer implements AutoCloseable {
         }
     }
 
+    BoundRenderer bounds() { return bounds; }
+
+    /** Per cube-face viewport: frames since its last full render, and whether that render drew nothing. */
+    private final Map<Viewport<?>, int[]> faceState = new WeakHashMap<>();
+    /** An empty later face re-runs traversal every this many frames to notice when it comes into view. */
+    private static final int EMPTY_FACE_INTERVAL = 4;
+
+    /**
+     * With Cubism, most cube faces have nothing to draw yet each paid for traversal and list building every frame.
+     * A later face whose last build was empty is skipped except every EMPTY_FACE_INTERVAL frames. The first face of a
+     * frame always renders, since it alone updates the shared geometry.
+     */
+    boolean skipEmptyFace(Viewport<?> viewport) {
+        if (!CubismCompat.laterFace()) return false;
+        int[] state = faceState.get(viewport);
+        if (state == null || state[1] == 0) return false;
+        if (++state[0] >= EMPTY_FACE_INTERVAL) { state[0] = 0; return false; }
+        return true;
+    }
+
+    private void recordFace(Viewport<?> viewport) {
+        int[] state = faceState.computeIfAbsent(viewport, v -> new int[2]);
+        state[0] = 0;
+        state[1] = MetalFrameRenderer.lastBuildEmpty((MDICViewport) viewport) ? 1 : 0;
+    }
+
+    /** The store whose bounds mask out the chunks that Sodium draws: the column store while FREX is active. */
+    IBoundStore boundStore() {
+        if (closed) throw new IllegalStateException("Metal world renderer is closed");
+        if (VoxyClient.isFrexActive() && columns == null) columns = new ColumnStreamedBoundStore(backend, uploads);
+        if (!VoxyClient.isFrexActive() && columns != null) { columns.free(); columns = null; }
+        return columns == null ? visible : columns;
+    }
+
+    /** Renders the LODs; the caller renders the chunk bounds into the viewport's depth bounding buffer first. */
     void render(Viewport<?> viewport, int depth, int color) {
         if (closed) throw new IllegalStateException("Metal world renderer is closed");
-        if (!VoxyClient.disableSodiumChunkRender()) {
-            if (VoxyClient.isFrexActive() && columns == null) columns = new ColumnStreamedBoundStore(backend, uploads);
-            if (!VoxyClient.isFrexActive() && columns != null) { columns.free(); columns = null; }
-            bounds.render(viewport, columns == null ? visible : columns);
-        } else viewport.depthBoundingBuffer.clear(properties.inverseClearDepth());
+        boolean laterFace = CubismCompat.laterFace();
+        int[] neighborLights = CubismCompat.neighborLightmaps();
         var mode = VoxyConfig.CONFIG.getFogMode();
         float[] fog = new float[4], fogColor = new float[4], fade = new float[4];
         float vanillaDistance = VoxyRenderSystem.getVanillaRenderDistance();
@@ -110,20 +152,28 @@ final class MetalWorldRenderer implements AutoCloseable {
             float start = Math.max(vanillaDistance, rd * .9f), end = Math.max(vanillaDistance, rd);
             if (end > start) fade = new float[]{1, -start / (end - start), 1 / (end - start), 0};
         }
-        frames.render((MDICViewport)viewport, depth, color, LightMapHelper.getLightmapTextureId(),
+        frames.render((MDICViewport)viewport, depth, color, LightMapHelper.getLightmapTextureId(), neighborLights,
                 geometry.getGeometryBuffer(), geometry.getMetadataBuffer(), encoder -> models.getStore().bind(encoder, 3, 4, 0),
                 () -> {
                     do {
-                        downloads.tick(); nodes.tick(traversal.getNodeBuffer(), cleaner);
-                        cleaner.tick(traversal.getNodeBuffer()); traversal.doTraversal(viewport);
+                        downloads.tick();
+                        // Only the first face of a frame updates the geometry, see MetalFrameRenderer#render.
+                        if (!laterFace) {
+                            nodes.tick(traversal.getNodeBuffer(), cleaner);
+                            cleaner.tick(traversal.getNodeBuffer());
+                        }
+                        traversal.doTraversal(viewport);
                     } while (frexStillHasWork());
-                }, fog, fogColor, fade, viewport.fogParameters.environmentalEnd() >= vanillaDistance);
+                }, fog, fogColor, fade, viewport.fogParameters.environmentalEnd() >= vanillaDistance, laterFace);
+        recordFace(viewport);
         uploads.tick();
         if (Boolean.getBoolean("voxy.dev.world") && viewport.frameId % 240 == 0) {
             Logger.info("Metal geometry used MiB=" + (nodes.getUsedGeometryCapacity() >> 20)
                     + " cleanup passes=" + cleaner.getCleanupPasses() + " mesh tasks=" + generation.getTaskCount());
         }
-        while (distance.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
+    }
+
+    void tickModels() {
         do { models.tick(900_000); } while (VoxyClient.isFrexActive() && !models.areQueuesEmpty());
     }
 

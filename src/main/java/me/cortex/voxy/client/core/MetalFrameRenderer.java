@@ -28,6 +28,8 @@ public final class MetalFrameRenderer implements AutoCloseable {
     public MetalFrameRenderer(MetalRenderBackend backend, UploadStream uploads, RenderProperties properties,
                               Map<String, String> faceTints, SSAO.SSAOMode mode) {
         this.backend = backend;
+        me.cortex.voxy.tools.MetalDevTiming.setSync(backend::finish);
+        me.cortex.voxy.tools.MetalDevTiming.setSplit(backend::submit);
         var owned = new ArrayList<AutoCloseable>();
         try {
             bridge = new GlMetalFrameBridge(backend, properties); owned.add(bridge);
@@ -53,28 +55,112 @@ public final class MetalFrameRenderer implements AutoCloseable {
     public void render(MDICViewport viewport, int vanillaDepth, int vanillaColor, int lightmap,
                        IGpuBuffer geometry, IGpuBuffer metadata, Consumer<RenderEncoder> models,
                        Runnable primaryWork, float[] fog, float[] fogColor, float[] fade, boolean composite) {
+        render(viewport, vanillaDepth, vanillaColor, lightmap, null, geometry, metadata, models, primaryWork,
+                fog, fogColor, fade, composite, false);
+    }
+
+    /**
+     * @param neighborLights GL lightmaps of the neighbouring cube faces for Cubism's edge blend, or null
+     * @param laterFace  a viewport drawn after another one this frame (Cubism faces). It masks against the vanilla
+     *                   depth copied for the first viewport, as the frame's depth now holds the earlier LODs; and the
+     *                   retained list may point at geometry that the first viewport's node tick just changed, so only
+     *                   the freshly built list is drawn
+     */
+    public void render(MDICViewport viewport, int vanillaDepth, int vanillaColor, int lightmap, int[] neighborLights,
+                       IGpuBuffer geometry, IGpuBuffer metadata, Consumer<RenderEncoder> models,
+                       Runnable primaryWork, float[] fog, float[] fogColor, float[] fade, boolean composite, boolean laterFace) {
         if (closed) throw new IllegalStateException("Metal frame renderer is closed");
         long benchmarkStart = Boolean.getBoolean("voxy.dev.lodBenchmark") ? System.nanoTime() : 0;
-        resize(viewport, vanillaDepth, lightmap);
-        bridge.copyInputs(vanillaDepth, lightmap);
+        // The bridge keeps its depth copy across viewports unless it was just resized (then there is nothing to keep).
+        boolean resized = resize(viewport, vanillaDepth, lightmap);
+        // (dev timing: stages are measured from here)
+        boolean blend = bridge.copyInputs(vanillaDepth, lightmap, neighborLights, !laterFace || resized);
+        var neighbors = blend ? bridge.lightNeighbors() : null;
+        opaque.setBlendLightmaps(neighbors); translucent.setBlendLightmaps(neighbors);
         opaque.setVanillaDepth(bridge.inputDepth()); translucent.setVanillaDepth(bridge.inputDepth());
         depthPass.prepare(bridge.inputDepth(), depth, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COPY_INPUTS);
         commands.updateScene(viewport);
-        if (prepared.contains(viewport)) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+        if (!SYNC_DRAWS && benchmarkStart == 0) {
+            renderDeferred(viewport, vanillaDepth, vanillaColor, geometry, metadata, models, primaryWork, fog, fogColor, fade, composite);
+            return;
+        }
+        // Draw counts are on shared memory and complete after each build. Viewports with nothing to draw (most cube
+        // faces with Cubism) skip their draw, SSAO, export and composite passes, each of which waits on the GPU.
+        boolean drew = false;
+        if (!laterFace && prepared.contains(viewport) && drawCount(viewport, 12) > 0) {
+            draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+            drew = true;
+        }
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.OPAQUE);
         viewport.hiZBuffer.buildMipChain(depth, viewport.width, viewport.height);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.HIZ);
         // GPU uploads, node cleaning and hierarchical traversal are supplied by the owning render system.
         primaryWork.run();
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.PRIMARY_WORK);
         commands.build(viewport, metadata, depth);
         prepared.add(viewport);
-        draw(opaque, GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BUILD);
+        // A later face's new opaque list already contains what the temporal list would add.
+        if (drawCount(viewport, laterFace ? 12 : 20) > 0) {
+            draw(opaque, laterFace ? GpuMDICTerrain.Layer.OPAQUE : GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+            drew = true;
+        }
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TEMPORAL);
+        boolean translucentDraws = drawCount(viewport, 16) > 0;
+        if (!drew && !translucentDraws && benchmarkStart == 0) return;
         ssao.compute(viewport, bridge.colorTarget(), color, depth, bridge.inputDepth());
-        draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.SSAO);
+        if (translucentDraws) draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TRANSLUCENT);
         depthPass.export(depth, bridge.depthTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.EXPORT);
         if (composite) bridge.compositeToTextures(vanillaColor, vanillaDepth, viewport.MVP.invert(new Matrix4f()),
                 new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView), fog, fogColor, fade);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COMPOSITE);
         if (benchmarkStart != 0) me.cortex.voxy.tools.MetalLodBenchmark.frame(viewport, benchmarkStart, System.nanoTime() - benchmarkStart);
-        else if (Boolean.getBoolean("voxy.dev.world") && viewport.frameId % 240 == 0 && developmentCaptures++ < 48) captureDevelopmentFrame(viewport);
+        else if (Boolean.getBoolean("voxy.dev.world") && System.getProperty("voxy.dev.existingWorld") == null && viewport.frameId % 240 == 0 && developmentCaptures++ < 48) captureDevelopmentFrame(viewport);
 
+    }
+
+    /**
+     * -Dvoxy.metal.syncDraws=true restores the original order: the CPU waits for each viewport's draw-list build and
+     * draws it in the same frame. By default each viewport draws the list built on its previous frame, whose results
+     * are long finished, and builds the next one without waiting. The CPU and GPU then work in parallel instead of
+     * taking turns (with Cubism this happened once per cube face, and the GPU sat idle about half of each frame).
+     * Sections that just came into view appear one frame later. The geometry those lists use stays valid because
+     * freed geometry is reused only a frame later (BasicAsyncGeometryManager#releaseFrees).
+     */
+    private static final boolean SYNC_DRAWS = Boolean.getBoolean("voxy.metal.syncDraws");
+
+    private void renderDeferred(MDICViewport viewport, int vanillaDepth, int vanillaColor, IGpuBuffer geometry,
+                                IGpuBuffer metadata, Consumer<RenderEncoder> models, Runnable primaryWork,
+                                float[] fog, float[] fogColor, float[] fade, boolean composite) {
+        // Every draw of the previous list is encoded before this frame's build overwrites the list on the GPU.
+        boolean previous = prepared.contains(viewport);
+        if (previous) commands.awaitResults(viewport);
+        boolean opaqueDraws = previous && viewport.opaqueDraws > 0, translucentDraws = previous && viewport.translucentDraws > 0;
+        if (opaqueDraws) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.OPAQUE);
+        // Occlusion for the next build sees only opaque LODs, as in the original order.
+        viewport.hiZBuffer.buildMipChain(depth, viewport.width, viewport.height);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.HIZ);
+        boolean visible = opaqueDraws || translucentDraws;
+        if (visible) ssao.compute(viewport, bridge.colorTarget(), color, depth, bridge.inputDepth());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.SSAO);
+        if (translucentDraws) draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TRANSLUCENT);
+        primaryWork.run();
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.PRIMARY_WORK);
+        commands.build(viewport, metadata, depth, false);
+        prepared.add(viewport);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BUILD);
+        if (!visible) return;
+        depthPass.export(depth, bridge.depthTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.EXPORT);
+        if (composite) bridge.compositeToTextures(vanillaColor, vanillaDepth, viewport.MVP.invert(new Matrix4f()),
+                new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView), fog, fogColor, fade);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COMPOSITE);
     }
 
     private void captureDevelopmentFrame(MDICViewport viewport) {
@@ -103,6 +189,21 @@ public final class MetalFrameRenderer implements AutoCloseable {
         } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
     }
 
+    /** True when the last build of this viewport produced no opaque, translucent or temporal draws. */
+    public static boolean lastBuildEmpty(MDICViewport viewport) {
+        // Without the wait the newest build is still running; this is the last one with visible results.
+        if (!viewport.drawsHostVisible) return viewport.opaqueDraws == 0 && viewport.translucentDraws == 0 && viewport.temporalDraws == 0;
+        return drawCount(viewport, 12) == 0 && drawCount(viewport, 16) == 0 && drawCount(viewport, 20) == 0;
+    }
+
+    /** A draw count written by the last build of this viewport (opaque +12, translucent +16, temporal +20); -1 if not host-visible. */
+    private static int drawCount(MDICViewport viewport, int offset) {
+        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts) {
+            return org.lwjgl.system.MemoryUtil.memGetInt(counts.getContentsPtr() + offset);
+        }
+        return -1;
+    }
+
     private void draw(GpuMDICTerrain renderer, GpuMDICTerrain.Layer layer, MDICViewport viewport, IGpuBuffer geometry,
                       Consumer<RenderEncoder> models, IGpuTexture output) {
         renderer.render(layer, viewport, commands, geometry, models, bridge.lightmap(), RenderPassDesc.builder(viewport.width, viewport.height)
@@ -110,11 +211,12 @@ public final class MetalFrameRenderer implements AutoCloseable {
                 .depthAttachment(depth, 0, RenderPassDesc.LoadAction.LOAD, RenderPassDesc.StoreAction.STORE, 0).build());
     }
 
-    private void resize(MDICViewport viewport, int vanillaDepth, int lightmap) {
+    private boolean resize(MDICViewport viewport, int vanillaDepth, int lightmap) {
         int[] source = GlMetalFrameBridge.textureSize(vanillaDepth), lighting = GlMetalFrameBridge.textureSize(lightmap);
-        if (source[0] != viewport.width || source[1] != viewport.height) throw new IllegalArgumentException("Metal viewport must match the Minecraft target");
+        // The viewport may be smaller than the Minecraft target (LOD resolution); the bridge scales across the difference.
+        if (viewport.width > source[0] || viewport.height > source[1]) throw new IllegalArgumentException("Metal viewport is larger than the Minecraft target");
         if (depth != null && depth.getWidth() == viewport.width && depth.getHeight() == viewport.height) {
-            bridge.resize(viewport.width, viewport.height, lighting[0], lighting[1]); return;
+            return bridge.resize(viewport.width, viewport.height, lighting[0], lighting[1]);
         }
         IGpuTexture replacementDepth = backend.createTexture(), replacementColor = backend.createTexture();
         try {
@@ -125,6 +227,7 @@ public final class MetalFrameRenderer implements AutoCloseable {
         } catch (RuntimeException | Error failure) { replacementColor.free(); replacementDepth.free(); throw failure; }
         if (depth != null) depth.free(); if (color != null) color.free();
         depth = replacementDepth; color = replacementColor;
+        return true;
     }
 
     @Override public void close() {

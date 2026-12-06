@@ -30,6 +30,7 @@
     "minecraft.util.MixinClientCommonPacketListenerImpl",
     "minecraft.util.MixinGlDebug",
     "minecraft.util.MixinGPUSelect",
+    "minecraft.world.MixinWorldOpenFlows",
     "nvidium.MixinRenderPipeline",
     "sodium.AccessorChunkTracker",
     "sodium.AccessorSodiumWorldRenderer",
