@@ -29,7 +29,9 @@ No Cubism changes are needed. Use the released Cubism jar.
   - Later faces reuse the first face's vanilla depth copy instead of the frame depth that already holds earlier faces' LODs. Without the reuse, each face would treat the other faces' LODs as terrain.
   - Later faces skip the node and cleaner ticks and draw only their freshly built list, matching Cubism's GL behaviour.
 - **Dev tooling**: `-PmetalDevWorldPreset=cubism:cube` creates the acceptance world from a world preset. `-PmetalDevCameraPath="cmd|cmd|…"` replaces the camera stops and screenshots each stop.
-- **Dev dependencies** follow Cubism's: Fabric Loader 0.20.1, Fabric API 0.165.0+26.3, Sodium mc26.3-0.9.3-beta.1. Cubism requires Loader ≥ 0.20.1.
+- **Dev dependencies** follow Cubism's: Fabric Loader 0.20.1, Fabric API 0.165.0+26.3, Sodium mc26.3-0.9.3. Cubism requires Loader ≥ 0.20.1.
+- **Sodium 0.9.3**: Sodium changed `ShaderChunkRenderer.begin`/`end`. Voxy's LOD draw hook matches `end` by name, so it works on 0.9.2 and 0.9.3.
+- **Iris 1.12**: Iris replaced the uniform and pipeline API that Voxy's shader-pack integration uses. With Iris 1.12 or newer, Voxy's Iris mixins are not applied and the shader-pack pipeline stays off; Voxy still compiles against Iris 1.11.7. (Cubism 0.4.0 itself does not load with Iris 1.12 yet: its `IrisShadowRendererMixin` fails.)
 
 ## Tested
 

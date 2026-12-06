@@ -71,25 +71,36 @@ public final class MetalFrameRenderer implements AutoCloseable {
         long benchmarkStart = Boolean.getBoolean("voxy.dev.lodBenchmark") ? System.nanoTime() : 0;
         // The bridge keeps its depth copy across viewports unless it was just resized (then there is nothing to keep).
         boolean resized = resize(viewport, vanillaDepth, lightmap);
+        // (dev timing: stages are measured from here)
         boolean blend = bridge.copyInputs(vanillaDepth, lightmap, neighborLights, !laterFace || resized);
         var neighbors = blend ? bridge.lightNeighbors() : null;
         opaque.setBlendLightmaps(neighbors); translucent.setBlendLightmaps(neighbors);
         opaque.setVanillaDepth(bridge.inputDepth()); translucent.setVanillaDepth(bridge.inputDepth());
         depthPass.prepare(bridge.inputDepth(), depth, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COPY_INPUTS);
         commands.updateScene(viewport);
         if (!laterFace && prepared.contains(viewport)) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.OPAQUE);
         viewport.hiZBuffer.buildMipChain(depth, viewport.width, viewport.height);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.HIZ);
         // GPU uploads, node cleaning and hierarchical traversal are supplied by the owning render system.
         primaryWork.run();
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.PRIMARY_WORK);
         commands.build(viewport, metadata, depth);
         prepared.add(viewport);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BUILD);
         // A later face's new opaque list already contains what the temporal list would add.
         draw(opaque, laterFace ? GpuMDICTerrain.Layer.OPAQUE : GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TEMPORAL);
         ssao.compute(viewport, bridge.colorTarget(), color, depth, bridge.inputDepth());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.SSAO);
         draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TRANSLUCENT);
         depthPass.export(depth, bridge.depthTarget());
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.EXPORT);
         if (composite) bridge.compositeToTextures(vanillaColor, vanillaDepth, viewport.MVP.invert(new Matrix4f()),
                 new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView), fog, fogColor, fade);
+        me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COMPOSITE);
         if (benchmarkStart != 0) me.cortex.voxy.tools.MetalLodBenchmark.frame(viewport, benchmarkStart, System.nanoTime() - benchmarkStart);
         else if (Boolean.getBoolean("voxy.dev.world") && viewport.frameId % 240 == 0 && developmentCaptures++ < 48) captureDevelopmentFrame(viewport);
 

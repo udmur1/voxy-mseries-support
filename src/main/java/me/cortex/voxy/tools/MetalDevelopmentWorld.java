@@ -118,6 +118,9 @@ public final class MetalDevelopmentWorld {
         if (System.getProperty("voxy.dev.cameraPath") != null && (worldTicks == 300 || worldTicks == 600 || worldTicks == 900 || worldTicks == 1200)) {
             Screenshot.grab(client, false);
         }
+        // Average over the second half of each camera stop, after loading settles.
+        if (worldTicks % 300 == 170) MetalDevTiming.report("warmup", client.getFps());
+        if (worldTicks % 300 == 290) MetalDevTiming.report("stop " + (worldTicks / 300), client.getFps());
         switch (worldTicks) {
             case 20 -> { client.getConnection().sendCommand("gamemode spectator"); command(client, 0); }
             case 320 -> command(client, 128);

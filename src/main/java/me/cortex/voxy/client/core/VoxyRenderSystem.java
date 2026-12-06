@@ -284,14 +284,19 @@ public class VoxyRenderSystem {
         if (this.metal != null) {
             // These calls stay in renderOpaque, as in the GL path, so add-ons that hook them here (Cubism swaps in a
             // bound store and a distance ring per cube face) work with Metal too.
+            long devStart = me.cortex.voxy.tools.MetalDevTiming.ENABLED ? System.nanoTime() : 0;
+            me.cortex.voxy.tools.MetalDevTiming.begin();
             if (!VoxyClient.disableSodiumChunkRender()) {
                 this.metal.bounds().render(viewport, this.metal.boundStore());
             } else {
                 viewport.depthBoundingBuffer.clear(this.properties.inverseClearDepth());
             }
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BOUNDS);
             this.metal.render(viewport, sourceDepthTexture, sourceColourTexture);
             while (this.renderDistanceTracker.setCenterAndProcess(viewport.cameraX, viewport.cameraZ) && VoxyClient.isFrexActive());
             this.metal.tickModels();
+            me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.RING_MODELS);
+            if (me.cortex.voxy.tools.MetalDevTiming.ENABLED) me.cortex.voxy.tools.MetalDevTiming.viewport(System.nanoTime() - devStart, net.minecraft.client.Minecraft.getInstance().getFrameTimeNs());
             return;
         }
 

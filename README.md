@@ -10,7 +10,7 @@ Native Apple Metal renders Voxy LODs; Minecraft and the final IOSurface composit
 | Experimental mod version | 0.2.20-metal.26.3.experimental.1 |
 | Java | JDK 25, arm64 |
 | Fabric Loader / API | 0.20.1 / 0.165.0+26.3 (Cubism needs Loader ≥ 0.20.1) |
-| Sodium | mc26.3-0.9.3-beta.1-fabric |
+| Sodium | mc26.3-0.9.3-fabric (0.9.2 also works) |
 | LWJGL | 3.4.3 |
 | Validation host | Apple M3, 8 GB, macOS 26.6 (25G72) |
 
