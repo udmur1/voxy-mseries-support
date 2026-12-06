@@ -184,6 +184,7 @@ loom {
             vmArg '-Dvoxy.backend=metal'
             if (project.hasProperty('metalDevWorld') || project.hasProperty('metalDevPreparation')) vmArg '-Dvoxy.dev.world=true'
             if (project.hasProperty('metalDevWorldPreset')) vmArg "-Dvoxy.dev.worldPreset=${project.property('metalDevWorldPreset')}"
+            if (project.hasProperty('metalDevSyncTiming')) vmArg '-Dvoxy.dev.syncTiming=true'
             if (project.hasProperty('metalDevCameraPath')) vmArg "-Dvoxy.dev.cameraPath=${project.property('metalDevCameraPath')}"
             if (project.hasProperty('metalDevExistingWorld')) {
                 vmArg '-Dvoxy.dev.world=true'

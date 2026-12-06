@@ -10,6 +10,11 @@ public final class MetalDevTiming {
     private MetalDevTiming() {}
 
     public static final boolean ENABLED = Boolean.getBoolean("voxy.dev.world");
+    /** -Dvoxy.dev.syncTiming: wait for the GPU after every stage, so each stage is charged its own GPU work. */
+    public static final boolean SYNC = ENABLED && Boolean.getBoolean("voxy.dev.syncTiming");
+    private static Runnable sync = () -> {};
+
+    public static void setSync(Runnable gpuSync) { sync = gpuSync; }
 
     public enum Stage { BOUNDS, COPY_INPUTS, OPAQUE, HIZ, PRIMARY_WORK, BUILD, TEMPORAL, SSAO, TRANSLUCENT, EXPORT, COMPOSITE, RING_MODELS }
 
@@ -22,6 +27,7 @@ public final class MetalDevTiming {
     /** Ends the running stage and starts the next. */
     public static void stage(Stage stage) {
         if (!ENABLED) return;
+        if (SYNC) { sync.run(); org.lwjgl.opengl.GL11.glFinish(); }
         long now = System.nanoTime();
         stageNanos[stage.ordinal()] += now - stageStart;
         stageStart = now;

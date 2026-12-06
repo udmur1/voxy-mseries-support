@@ -28,6 +28,7 @@ public final class MetalFrameRenderer implements AutoCloseable {
     public MetalFrameRenderer(MetalRenderBackend backend, UploadStream uploads, RenderProperties properties,
                               Map<String, String> faceTints, SSAO.SSAOMode mode) {
         this.backend = backend;
+        me.cortex.voxy.tools.MetalDevTiming.setSync(backend::finish);
         var owned = new ArrayList<AutoCloseable>();
         try {
             bridge = new GlMetalFrameBridge(backend, properties); owned.add(bridge);
@@ -79,7 +80,13 @@ public final class MetalFrameRenderer implements AutoCloseable {
         depthPass.prepare(bridge.inputDepth(), depth, color);
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.COPY_INPUTS);
         commands.updateScene(viewport);
-        if (!laterFace && prepared.contains(viewport)) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+        // Draw counts are on shared memory and complete after each build. Viewports with nothing to draw (most cube
+        // faces with Cubism) skip their draw, SSAO, export and composite passes, each of which waits on the GPU.
+        boolean drew = false;
+        if (!laterFace && prepared.contains(viewport) && drawCount(viewport, 12) > 0) {
+            draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+            drew = true;
+        }
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.OPAQUE);
         viewport.hiZBuffer.buildMipChain(depth, viewport.width, viewport.height);
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.HIZ);
@@ -90,11 +97,16 @@ public final class MetalFrameRenderer implements AutoCloseable {
         prepared.add(viewport);
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.BUILD);
         // A later face's new opaque list already contains what the temporal list would add.
-        draw(opaque, laterFace ? GpuMDICTerrain.Layer.OPAQUE : GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+        if (drawCount(viewport, laterFace ? 12 : 20) > 0) {
+            draw(opaque, laterFace ? GpuMDICTerrain.Layer.OPAQUE : GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+            drew = true;
+        }
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TEMPORAL);
+        boolean translucentDraws = drawCount(viewport, 16) > 0;
+        if (!drew && !translucentDraws && benchmarkStart == 0) return;
         ssao.compute(viewport, bridge.colorTarget(), color, depth, bridge.inputDepth());
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.SSAO);
-        draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
+        if (translucentDraws) draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.TRANSLUCENT);
         depthPass.export(depth, bridge.depthTarget());
         me.cortex.voxy.tools.MetalDevTiming.stage(me.cortex.voxy.tools.MetalDevTiming.Stage.EXPORT);
@@ -130,6 +142,14 @@ public final class MetalFrameRenderer implements AutoCloseable {
             java.nio.file.Files.createDirectories(directory);
             javax.imageio.ImageIO.write(image, "png", directory.resolve("frame-" + viewport.frameId + ".png").toFile());
         } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+
+    /** A draw count written by the last build of this viewport (opaque +12, translucent +16, temporal +20); -1 if not host-visible. */
+    private static int drawCount(MDICViewport viewport, int offset) {
+        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts) {
+            return org.lwjgl.system.MemoryUtil.memGetInt(counts.getContentsPtr() + offset);
+        }
+        return -1;
     }
 
     private void draw(GpuMDICTerrain renderer, GpuMDICTerrain.Layer layer, MDICViewport viewport, IGpuBuffer geometry,
