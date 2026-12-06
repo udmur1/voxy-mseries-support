@@ -51,6 +51,12 @@ public final class MetalDevelopmentWorld {
                 if (chunks < 20 || chunks > 128) throw new IllegalArgumentException("Development LOD radius outside 20..128 chunks");
                 VoxyConfig.CONFIG.sectionRenderDistance = chunks / 32f;
             }
+            // Reproduce a player's settings: -Dvoxy.dev.renderDistance, lodDistance, serviceThreads, fullscreen, disableLod.
+            if (Integer.getInteger("voxy.dev.renderDistance") != null) client.options.renderDistance().set(Integer.getInteger("voxy.dev.renderDistance"));
+            if (System.getProperty("voxy.dev.lodDistance") != null) VoxyConfig.CONFIG.sectionRenderDistance = Float.parseFloat(System.getProperty("voxy.dev.lodDistance"));
+            if (Integer.getInteger("voxy.dev.serviceThreads") != null) VoxyConfig.CONFIG.serviceThreads = Integer.getInteger("voxy.dev.serviceThreads");
+            if (Boolean.getBoolean("voxy.dev.disableLod")) VoxyConfig.CONFIG.enableRendering = false;
+            if (Boolean.getBoolean("voxy.dev.fullscreen")) client.getWindow().setWindowed(1728, 1084);// 3456x2168 pixels on a 2x Retina display
             String existing = System.getProperty("voxy.dev.existingWorld");
             if (existing != null) {
                 if (existing.isBlank() || !java.nio.file.Path.of(existing).getFileName().toString().equals(existing)
@@ -77,7 +83,7 @@ public final class MetalDevelopmentWorld {
         }
         if (client.level == null || client.player == null || client.getConnection() == null || client.gui.overlay() != null) return;
         worldTicks++;
-        if (System.getProperty("voxy.dev.existingWorld") != null) {
+        if (System.getProperty("voxy.dev.existingWorld") != null && System.getProperty("voxy.dev.cameraPath") == null) {
             if (Boolean.getBoolean("voxy.dev.lodBenchmark")) {
                 MetalLodBenchmark.tick(client, worldTicks);
                 return;
@@ -129,7 +135,7 @@ public final class MetalDevelopmentWorld {
             case 1220 -> command(client, 0);
             case 1400 -> { Screenshot.grab(client, false); VoxyConfig.CONFIG.enableRendering = false; client.levelExtractor.allChanged(); Logger.info("Metal acceptance LOD disabled for comparison"); }
             case 1420 -> { Screenshot.grab(client, false); VoxyConfig.CONFIG.enableRendering = true; client.levelExtractor.allChanged(); Logger.info("Metal acceptance LOD enabled"); }
-            case 1520 -> { Screenshot.grab(client, false); client.getWindow().setWindowed(960, 600); Logger.info("Metal acceptance resize"); }
+            case 1520 -> { Screenshot.grab(client, false); if (!Boolean.getBoolean("voxy.dev.fullscreen")) client.getWindow().setWindowed(960, 600); Logger.info("Metal acceptance resize"); }
             case 1720 -> { Screenshot.grab(client, false); Logger.info("Metal acceptance capture complete"); }
             case 1800 -> { reloadPending = true; client.disconnectWithSavingScreen(); Logger.info("Metal acceptance world disconnected for reload"); }
             case 2100 -> { Screenshot.grab(client, false); Logger.info("Metal acceptance reload capture complete"); }
