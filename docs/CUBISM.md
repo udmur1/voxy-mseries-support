@@ -43,9 +43,10 @@ With Cubism, Voxy draws every cube face each frame. On this port each Metal subm
 
 - GL/Metal handoffs in the frame bridge use Apple's IOSurface interop pattern (`glFlush` before Metal reads GL results, Metal `waitUntilScheduled` before GL reads Metal results) instead of draining the GPU with `glFinish` and `waitUntilCompleted`. `-Dvoxy.metal.strictInteropSync=true` restores the old behaviour.
 
+- Each cube face used to wait for the GPU five times: after the draw-list prep, after the draw-list build, and before each of the three terrain layers. It now waits once, after the build, because only the build writes what the CPU reads.
 - **LOD resolution** (Voxy settings, Metal only): renders the LODs at 100%, 75%, 50% or 25% of the screen resolution and upscales them in the composite. Vanilla chunks stay at full resolution. The vanilla depth is downsampled with nearest sampling, and the LOD colour and depth are upscaled the same way, so LOD edges look blockier at lower settings. On a 3456×2168 screen 75% is about 2592×1626 and 50% is 1728×1084.
 
-The async submit, empty-face skipping, interop change and LOD resolution were not run in game.
+The async submit, empty-face skipping, interop change, LOD resolution and the reduced GPU waits were not run in game.
 
 ## Tested
 

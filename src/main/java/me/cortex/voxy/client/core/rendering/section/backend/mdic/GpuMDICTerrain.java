@@ -97,8 +97,9 @@ public final class GpuMDICTerrain implements AutoCloseable {
         if (useVanillaMask && (vanillaDepth == null || vanillaDepth.getWidth() != viewport.width || vanillaDepth.getHeight() != viewport.height)) {
             throw new IllegalStateException("Terrain requires the current viewport's vanilla depth mask");
         }
-        // The Metal host loop consumes shared counts and baseInstance values.
-        backend.finish();
+        // The Metal host loop consumes shared counts and baseInstance values. The build already waited for them
+        // unless something else wrote the draw buffers since; the GPU orders everything else on its queue.
+        if (!viewport.drawsHostVisible) backend.finish();
         try (var encoder = backend.beginRenderPass(pass)) {
             encoder.setViewport(0, 0, viewport.width, viewport.height, 0, 1);
             encoder.setScissor(0, 0, viewport.width, viewport.height);

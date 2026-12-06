@@ -96,6 +96,7 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
         if (occlusionDepth.getWidth() != viewport.width || occlusionDepth.getHeight() != viewport.height) {
             throw new IllegalArgumentException("Occlusion depth dimensions differ from viewport");
         }
+        viewport.drawsHostVisible = false;
         updateScene(viewport);
         MemoryUtil.memSet(uploads.upload(distances, 0, 4096), 0, 4096);
         MemoryUtil.memSet(uploads.upload(statistics, 0, 1024), 0, 1024);
@@ -106,12 +107,9 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
             encoder.setBuffer(2, viewport.indirectLookupBuffer, 0);
             encoder.dispatch(1, 1, 1);
         }
-        // The current Metal indirect encoder reads baseInstance from shared command memory.
-        backend.finish();
-        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts
-                && Integer.toUnsignedLong(MemoryUtil.memGetInt(counts.getContentsPtr() + 28)) > GpuMDICCapacity.SECTIONS) {
-            throw new IllegalStateException("Traversal render list exceeds MDIC section capacity");
-        }
+        // No GPU wait here: the cull draw below is a single indirect draw whose shader does not read the per-draw
+        // baseInstance the host loop copies, and the GPU orders it after the prep dispatch. The capacity check
+        // reads the prep result after the wait at the end of the build.
         try (var encoder = backend.beginRenderPass(RenderPassDesc.builder(viewport.width, viewport.height)
                 .depthAttachment(occlusionDepth, 0,
                         RenderPassDesc.LoadAction.LOAD, RenderPassDesc.StoreAction.STORE, 0).build())) {
@@ -153,6 +151,11 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
         }
         // Makes counts and per-draw baseInstance safe for the Metal host encoding loop.
         backend.finish();
+        if (viewport.drawCountCallBuffer instanceof me.cortex.voxy.client.core.metal.MetalBuffer counts
+                && Integer.toUnsignedLong(MemoryUtil.memGetInt(counts.getContentsPtr() + 28)) > GpuMDICCapacity.SECTIONS) {
+            throw new IllegalStateException("Traversal render list exceeds MDIC section capacity");
+        }
+        viewport.drawsHostVisible = true;
     }
 
     @Override

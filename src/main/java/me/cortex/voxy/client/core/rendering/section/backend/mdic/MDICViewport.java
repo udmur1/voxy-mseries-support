@@ -14,6 +14,11 @@ public class MDICViewport extends Viewport<MDICViewport> {
     public final IGpuBuffer indirectLookupBuffer;
     public final IGpuBuffer visibilityBuffer;
     private final RenderBackend backend;
+    /**
+     * Metal: true once the last draw-call build was waited for, so the CPU may read its counts and per-draw
+     * baseInstance values (the host indirect loop does) without another GPU wait. Only the build writes them.
+     */
+    public boolean drawsHostVisible;
 
     public MDICViewport(RenderProperties properties, int maxSectionCount) {
         this(properties, maxSectionCount, null);
