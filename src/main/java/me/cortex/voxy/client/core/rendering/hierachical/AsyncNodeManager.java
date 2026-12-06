@@ -512,6 +512,11 @@ public class AsyncNodeManager {
 
     private IntConsumer tlnAddCallback; private IntConsumer tlnRemoveCallback;
     //Render thread synchronization
+    // Upstream Voxy's signature; add-ons compiled against it (e.g. Cubism) hook this exact call in the GL pipeline.
+    public void tick(me.cortex.voxy.client.core.gl.GlBuffer nodeBuffer, NodeCleaner cleaner) {
+        this.tick((IGpuBuffer) nodeBuffer, cleaner);
+    }
+
     public void tick(IGpuBuffer nodeBuffer, NodeCleaner cleaner) {//TODO: dont pass nodeBuffer here??, do something else thats better
         if (this.uncaughtException != null) {
             throw new RuntimeException(this.uncaughtException);//Propagate internal exception

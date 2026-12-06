@@ -53,20 +53,38 @@ public final class MetalFrameRenderer implements AutoCloseable {
     public void render(MDICViewport viewport, int vanillaDepth, int vanillaColor, int lightmap,
                        IGpuBuffer geometry, IGpuBuffer metadata, Consumer<RenderEncoder> models,
                        Runnable primaryWork, float[] fog, float[] fogColor, float[] fade, boolean composite) {
+        render(viewport, vanillaDepth, vanillaColor, lightmap, null, geometry, metadata, models, primaryWork,
+                fog, fogColor, fade, composite, false);
+    }
+
+    /**
+     * @param neighborLights GL lightmaps of the neighbouring cube faces for Cubism's edge blend, or null
+     * @param laterFace  a viewport drawn after another one this frame (Cubism faces). It masks against the vanilla
+     *                   depth copied for the first viewport, as the frame's depth now holds the earlier LODs; and the
+     *                   retained list may point at geometry that the first viewport's node tick just changed, so only
+     *                   the freshly built list is drawn
+     */
+    public void render(MDICViewport viewport, int vanillaDepth, int vanillaColor, int lightmap, int[] neighborLights,
+                       IGpuBuffer geometry, IGpuBuffer metadata, Consumer<RenderEncoder> models,
+                       Runnable primaryWork, float[] fog, float[] fogColor, float[] fade, boolean composite, boolean laterFace) {
         if (closed) throw new IllegalStateException("Metal frame renderer is closed");
         long benchmarkStart = Boolean.getBoolean("voxy.dev.lodBenchmark") ? System.nanoTime() : 0;
-        resize(viewport, vanillaDepth, lightmap);
-        bridge.copyInputs(vanillaDepth, lightmap);
+        // The bridge keeps its depth copy across viewports unless it was just resized (then there is nothing to keep).
+        boolean resized = resize(viewport, vanillaDepth, lightmap);
+        boolean blend = bridge.copyInputs(vanillaDepth, lightmap, neighborLights, !laterFace || resized);
+        var neighbors = blend ? bridge.lightNeighbors() : null;
+        opaque.setBlendLightmaps(neighbors); translucent.setBlendLightmaps(neighbors);
         opaque.setVanillaDepth(bridge.inputDepth()); translucent.setVanillaDepth(bridge.inputDepth());
         depthPass.prepare(bridge.inputDepth(), depth, color);
         commands.updateScene(viewport);
-        if (prepared.contains(viewport)) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
+        if (!laterFace && prepared.contains(viewport)) draw(opaque, GpuMDICTerrain.Layer.OPAQUE, viewport, geometry, models, color);
         viewport.hiZBuffer.buildMipChain(depth, viewport.width, viewport.height);
         // GPU uploads, node cleaning and hierarchical traversal are supplied by the owning render system.
         primaryWork.run();
         commands.build(viewport, metadata, depth);
         prepared.add(viewport);
-        draw(opaque, GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
+        // A later face's new opaque list already contains what the temporal list would add.
+        draw(opaque, laterFace ? GpuMDICTerrain.Layer.OPAQUE : GpuMDICTerrain.Layer.TEMPORAL, viewport, geometry, models, color);
         ssao.compute(viewport, bridge.colorTarget(), color, depth, bridge.inputDepth());
         draw(translucent, GpuMDICTerrain.Layer.TRANSLUCENT, viewport, geometry, models, bridge.colorTarget());
         depthPass.export(depth, bridge.depthTarget());
@@ -110,11 +128,11 @@ public final class MetalFrameRenderer implements AutoCloseable {
                 .depthAttachment(depth, 0, RenderPassDesc.LoadAction.LOAD, RenderPassDesc.StoreAction.STORE, 0).build());
     }
 
-    private void resize(MDICViewport viewport, int vanillaDepth, int lightmap) {
+    private boolean resize(MDICViewport viewport, int vanillaDepth, int lightmap) {
         int[] source = GlMetalFrameBridge.textureSize(vanillaDepth), lighting = GlMetalFrameBridge.textureSize(lightmap);
         if (source[0] != viewport.width || source[1] != viewport.height) throw new IllegalArgumentException("Metal viewport must match the Minecraft target");
         if (depth != null && depth.getWidth() == viewport.width && depth.getHeight() == viewport.height) {
-            bridge.resize(viewport.width, viewport.height, lighting[0], lighting[1]); return;
+            return bridge.resize(viewport.width, viewport.height, lighting[0], lighting[1]);
         }
         IGpuTexture replacementDepth = backend.createTexture(), replacementColor = backend.createTexture();
         try {
@@ -125,6 +143,7 @@ public final class MetalFrameRenderer implements AutoCloseable {
         } catch (RuntimeException | Error failure) { replacementColor.free(); replacementDepth.free(); throw failure; }
         if (depth != null) depth.free(); if (color != null) color.free();
         depth = replacementDepth; color = replacementColor;
+        return true;
     }
 
     @Override public void close() {

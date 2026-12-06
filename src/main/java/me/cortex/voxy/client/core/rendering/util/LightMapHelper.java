@@ -12,10 +12,9 @@ import static org.lwjgl.opengl.GL45.glBindTextureUnit;
 import static org.lwjgl.opengl.GL33.glGenSamplers;
 
 public class LightMapHelper {
-    // The Metal path only needs the Minecraft texture ID, without initializing any GL draw resources.
-    private static final class GlSampler {
-        static final int ID = create();
-    }
+    // Upstream Voxy's field name: add-ons such as Cubism @Shadow it to bind extra lightmaps with the same sampler.
+    // A single GL sampler object is trivial, and this class is only initialised on the render thread.
+    private static final int LM_SAMPLER = create();
 
     private static int create() {
         int sampler = glGenSamplers();
@@ -28,7 +27,7 @@ public class LightMapHelper {
     }
 
     public static void bind(int lightingIndex) {
-        glBindSampler(lightingIndex, GlSampler.ID);
+        glBindSampler(lightingIndex, LM_SAMPLER);
         glBindTextureUnit(lightingIndex, getLightmapTextureId());
     }
 

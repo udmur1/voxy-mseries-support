@@ -18,6 +18,13 @@ public final class GpuMDICTerrain implements AutoCloseable {
     private final int colorFormat;
     private final boolean useVanillaMask;
     private IGpuTexture vanillaDepth;
+    private IGpuTexture[] blendLightmaps;
+
+    /**
+     * First texture slot of the lightmaps that Cubism's patched fragment shader blends (its own face, then the faces
+     * across +X, -X, +Z and -Z). Unpatched shaders ignore these slots; patched ones must never read an unbound slot.
+     */
+    public static final int CUBISM_LIGHT_SLOT = 10;
 
     /** Face tint values come from the active world's cardinal lighting. */
     public GpuMDICTerrain(RenderBackend backend, RenderProperties properties, Map<String, String> faceTints) {
@@ -74,6 +81,12 @@ public final class GpuMDICTerrain implements AutoCloseable {
         this.vanillaDepth = java.util.Objects.requireNonNull(depth);
     }
 
+    /** Neighbour lightmaps for slots 11..14, or null to bind the face's own lightmap there. */
+    public void setBlendLightmaps(IGpuTexture[] neighbors) {
+        if (neighbors != null && neighbors.length != 4) throw new IllegalArgumentException("Expected four neighbour lightmaps");
+        this.blendLightmaps = neighbors;
+    }
+
     public void render(Layer layer, MDICViewport viewport, GpuMDICDrawCalls calls, IGpuBuffer geometry,
                        ModelStore models, IGpuTexture lightmap, RenderPassDesc pass) {
         render(layer, viewport, calls, geometry, encoder -> models.bind(encoder, 3, 4, 0), lightmap, pass);
@@ -96,6 +109,10 @@ public final class GpuMDICTerrain implements AutoCloseable {
             encoder.setBuffer(5, viewport.positionScratchBuffer, 0);
             encoder.setTexture(1, lightmap);
             encoder.setSampler(1, lightSampler);
+            for (int i = 0; i < 5; i++) {
+                encoder.setTexture(CUBISM_LIGHT_SLOT + i, i == 0 || blendLightmaps == null ? lightmap : blendLightmaps[i - 1]);
+                encoder.setSampler(CUBISM_LIGHT_SLOT + i, lightSampler);
+            }
             encoder.setTexture(2, viewport.depthBoundingBuffer.getGpuDepthTex());
             encoder.setSampler(2, depthSampler);
             if (useVanillaMask) {

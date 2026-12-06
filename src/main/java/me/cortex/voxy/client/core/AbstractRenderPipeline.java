@@ -211,10 +211,11 @@ public abstract class AbstractRenderPipeline extends TrackedObject {
             DownloadStream.getInstance().tick();
             TimingStatistics.D.stop();
 
-            this.nodeManager.tick(this.traversal.getNodeBuffer(), this.nodeCleaner);
+            // The GL traverser always owns a GlBuffer; calling the GlBuffer overloads keeps upstream's call sites for add-ons.
+            this.nodeManager.tick((me.cortex.voxy.client.core.gl.GlBuffer) this.traversal.getNodeBuffer(), this.nodeCleaner);
             //glFlush();
 
-            this.nodeCleaner.tick(this.traversal.getNodeBuffer());//Probably do this here??
+            this.nodeCleaner.tick((me.cortex.voxy.client.core.gl.GlBuffer) this.traversal.getNodeBuffer());//Probably do this here??
 
             TimingStatistics.dynamic.stop();
             TimingStatistics.main.start();

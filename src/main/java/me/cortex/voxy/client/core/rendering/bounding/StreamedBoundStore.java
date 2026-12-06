@@ -19,11 +19,49 @@ public final class StreamedBoundStore implements IBoundStore {
     private int count;//NOTE: count here is in INTS, not LONGS (i.e. 1 pos is 2 ints)
     private boolean didChange = false;
     private int[] visibleSections = new int[INIT_MAX_CHUNK_COUNT*2];
+    /**
+     * Upstream's constructor, which add-ons such as Cubism use for extra stores (one per cube face). When the Metal
+     * renderer is active the store must live on its backend, as the Metal bound renderer cannot read a GL buffer.
+     */
     public StreamedBoundStore() {
-        this.backend = null;
-        this.uploads = UploadStream.getInstance();
-        this.chunkPosBuffer = new GlBuffer(INIT_MAX_CHUNK_COUNT * 8L);
+        var shared = metalDefault;
+        if (shared != null) {
+            this.backend = shared.backend;
+            this.uploads = shared.uploads;
+            this.chunkPosBuffer = this.backend.createBuffer(INIT_MAX_CHUNK_COUNT * 8L);
+            this.owner = shared;
+            shared.adopted.add(this);
+        } else {
+            this.backend = null;
+            this.uploads = UploadStream.getInstance();
+            this.chunkPosBuffer = new GlBuffer(INIT_MAX_CHUNK_COUNT * 8L);
+        }
     }
+
+    /** The Metal backend that stores made with the no-argument constructor use, and the stores it must free before it shuts down. */
+    public static final class MetalDefault {
+        private final RenderBackend backend;
+        private final UploadStream uploads;
+        private final java.util.List<StreamedBoundStore> adopted = new java.util.ArrayList<>();
+
+        public MetalDefault(RenderBackend backend, UploadStream uploads) {
+            this.backend = java.util.Objects.requireNonNull(backend);
+            this.uploads = java.util.Objects.requireNonNull(uploads);
+        }
+
+        /** Frees the stores that add-ons made on this backend; their own later free() is then a no-op. */
+        public void freeAdopted() {
+            for (var store : java.util.List.copyOf(this.adopted)) store.free();
+            this.adopted.clear();
+        }
+    }
+
+    private static volatile MetalDefault metalDefault;
+    private MetalDefault owner;
+    private boolean freed;
+
+    public static void setMetalDefault(MetalDefault value) { metalDefault = value; }
+    public static MetalDefault getMetalDefault() { return metalDefault; }
 
     public StreamedBoundStore(RenderBackend backend, UploadStream uploads) {
         this.backend = java.util.Objects.requireNonNull(backend);
@@ -34,7 +72,7 @@ public final class StreamedBoundStore implements IBoundStore {
     //Bind and render, changing as little gl state as possible so that the caller may configure how it wants to render
     @Override
     public void preRender(Viewport<?> viewport) {
-        if (this.count == 0 || !this.didChange) return;
+        if (this.freed || this.count == 0 || !this.didChange) return;
         if (this.count*4L>this.chunkPosBuffer.size()) {
             long size = ((long) Math.ceil(this.count * 1.25)) * 4;
             IGpuBuffer replacement = this.backend == null ? new GlBuffer(size) : this.backend.createBuffer(size);
@@ -63,6 +101,9 @@ public final class StreamedBoundStore implements IBoundStore {
     }
 
     public void free() {
+        if (this.freed) return;
+        this.freed = true;
+        if (this.owner != null) this.owner.adopted.remove(this);
         if (this.backend != null) this.backend.finish();
         this.chunkPosBuffer.free();
     }

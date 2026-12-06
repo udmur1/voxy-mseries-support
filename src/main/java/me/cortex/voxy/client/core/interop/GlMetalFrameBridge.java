@@ -23,6 +23,8 @@ public final class GlMetalFrameBridge implements AutoCloseable {
     private final int copyProgram, compositeProgram, vao, framebuffer, sampler;
     private boolean closed;
     private Surface depthInput, lightInput, colorOutput, depthOutput;
+    // Lightmaps of the cube faces across each edge, for Cubism's patched terrain shader; allocated on first use.
+    private Surface[] lightNeighbors;
 
     private static final String VERTEX = """
             #version 330 core
@@ -140,17 +142,72 @@ public final class GlMetalFrameBridge implements AutoCloseable {
     public IGpuTexture colorTarget() { requireFrame(); return colorOutput.bridge.asGpuTexture(); }
     public IGpuTexture depthTarget() { requireFrame(); return depthOutput.bridge.asGpuTexture(); }
 
+    /** The neighbour lightmaps copied by the last {@link #copyInputs(int, int, int[])} that returned true. */
+    public IGpuTexture[] lightNeighbors() {
+        requireFrame();
+        if (lightNeighbors == null) throw new IllegalStateException("No neighbour lightmaps were copied");
+        var out = new IGpuTexture[lightNeighbors.length];
+        for (int i = 0; i < out.length; i++) out[i] = lightNeighbors[i].bridge.asGpuTexture();
+        return out;
+    }
+
     /** Called before Metal starts a new frame. Source textures are ordinary Minecraft GL_TEXTURE_2D textures. */
     public void copyInputs(int sourceDepth, int sourceLightmap) {
+        copyInputs(sourceDepth, sourceLightmap, null);
+    }
+
+    /**
+     * Also copies the given neighbour lightmaps (GL texture ids) when they match the size of the main lightmap.
+     * Returns whether they were copied, in which case {@link #lightNeighbors()} holds them.
+     */
+    public boolean copyInputs(int sourceDepth, int sourceLightmap, int[] neighborLightmaps) {
+        return copyInputs(sourceDepth, sourceLightmap, neighborLightmaps, true);
+    }
+
+    /**
+     * With {@code copyDepth} false the input depth keeps the previous copy: several viewports drawing into one frame
+     * (Cubism's cube faces) must all mask against the terrain from before the first one composited its LODs.
+     */
+    public boolean copyInputs(int sourceDepth, int sourceLightmap, int[] neighborLightmaps, boolean copyDepth) {
         requireFrame();
         backend.finish();
+        boolean neighbors = false;
         try (var state = new State()) {
+            if (neighborLightmaps != null) neighbors = prepareNeighbors(neighborLightmaps);
             rasterState(); glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDepthMask(false);
             glUseProgram(copyProgram); glUniform1i(glGetUniformLocation(copyProgram, "sourceTexture"), 0);
-            copy(sourceDepth, depthInput); copy(sourceLightmap, lightInput);
+            if (copyDepth) copy(sourceDepth, depthInput);
+            copy(sourceLightmap, lightInput);
+            if (neighbors) for (int i = 0; i < neighborLightmaps.length; i++) copy(neighborLightmaps[i], lightNeighbors[i]);
             // Complete GL readers of last frame and GL writers of this frame before Metal uses shared storage.
             glFinish();
         }
+        return neighbors;
+    }
+
+    private boolean prepareNeighbors(int[] sources) {
+        int width = lightInput.bridge.width(), height = lightInput.bridge.height();
+        for (int source : sources) {
+            int[] size = textureSize(source);
+            if (source == 0 || size[0] != width || size[1] != height) return false;
+        }
+        if (lightNeighbors != null && lightNeighbors.length == sources.length
+                && lightNeighbors[0].bridge.width() == width && lightNeighbors[0].bridge.height() == height) return true;
+        releaseNeighbors();
+        var created = new Surface[sources.length];
+        try {
+            for (int i = 0; i < created.length; i++) created[i] = new Surface(width, height, IOSurfaceBridge.IOSurfaceFormat.BGRA8);
+        } catch (RuntimeException | Error failure) {
+            for (var surface : created) if (surface != null) surface.close();
+            throw failure;
+        }
+        lightNeighbors = created;
+        return true;
+    }
+
+    private void releaseNeighbors() {
+        if (lightNeighbors != null) for (var surface : lightNeighbors) surface.close();
+        lightNeighbors = null;
     }
 
     private void copy(int source, Surface target) {
@@ -240,6 +297,7 @@ public final class GlMetalFrameBridge implements AutoCloseable {
     private void releaseSurfaces() {
         if (depthInput != null) depthInput.close(); if (lightInput != null) lightInput.close();
         if (colorOutput != null) colorOutput.close(); if (depthOutput != null) depthOutput.close();
+        releaseNeighbors();
         depthInput = lightInput = colorOutput = depthOutput = null;
     }
 

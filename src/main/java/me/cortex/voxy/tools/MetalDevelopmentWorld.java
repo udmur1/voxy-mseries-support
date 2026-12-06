@@ -20,6 +20,16 @@ public final class MetalDevelopmentWorld {
     private static boolean preparationInterrupted;
     private MetalDevelopmentWorld() {}
 
+    /** -Dvoxy.dev.worldPreset=namespace:id creates the acceptance world from a data-pack world preset (e.g. cubism:cube). */
+    private static java.util.function.Function<net.minecraft.core.HolderLookup.Provider, net.minecraft.world.level.levelgen.WorldDimensions> developmentDimensions() {
+        String preset = System.getProperty("voxy.dev.worldPreset");
+        if (preset == null || preset.isBlank()) return WorldPresets::createNormalWorldDimensions;
+        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.WORLD_PRESET,
+                net.minecraft.resources.Identifier.parse(preset));
+        Logger.info("Metal acceptance world uses world preset " + preset);
+        return registries -> registries.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET).getOrThrow(key).value().createWorldDimensions();
+    }
+
     public static void tick(Minecraft client) {
         if (!Boolean.getBoolean("voxy.dev.world")) return;
         if (!FabricLoader.getInstance().isDevelopmentEnvironment()
@@ -54,7 +64,7 @@ public final class MetalDevelopmentWorld {
             Logger.info("Creating new Metal acceptance world " + name);
             client.createWorldOpenFlows().createFreshLevel(name,
                     new LevelSettings(name, GameType.CREATIVE, LevelSettings.DifficultySettings.DEFAULT, true, WorldDataConfiguration.DEFAULT),
-                    new WorldOptions(263L, false, false), WorldPresets::createNormalWorldDimensions, client.gui.screen());
+                    new WorldOptions(263L, false, false), developmentDimensions(), client.gui.screen());
             return;
         }
         if (reloadPending && client.level == null) {
@@ -105,6 +115,9 @@ public final class MetalDevelopmentWorld {
             if (worldTicks > 1800) throw new IllegalStateException("Preparation test timed out");
             return;
         }
+        if (System.getProperty("voxy.dev.cameraPath") != null && (worldTicks == 300 || worldTicks == 600 || worldTicks == 900 || worldTicks == 1200)) {
+            Screenshot.grab(client, false);
+        }
         switch (worldTicks) {
             case 20 -> { client.getConnection().sendCommand("gamemode spectator"); command(client, 0); }
             case 320 -> command(client, 128);
@@ -121,7 +134,22 @@ public final class MetalDevelopmentWorld {
         }
     }
 
+    private static int cameraStep;
+
+    /**
+     * -Dvoxy.dev.cameraPath="cmd|cmd|..." replaces the default camera stops with these commands (one per stop,
+     * repeating), and screenshots shortly before each next stop. Relative teleports suit worlds whose spawn is not
+     * near the origin, such as Cubism's cube planets.
+     */
     private static void command(Minecraft client, int z) {
+        String path = System.getProperty("voxy.dev.cameraPath");
+        if (path != null && !path.isBlank()) {
+            String[] stops = path.split("\\|");
+            String stop = stops[cameraStep++ % stops.length].trim();
+            client.getConnection().sendCommand(stop.startsWith("/") ? stop.substring(1) : stop);
+            Logger.info("Metal acceptance camera command: " + stop);
+            return;
+        }
         client.getConnection().sendCommand("tp @s 0 150 " + z + " 0 30");
         Logger.info("Metal acceptance camera at z=" + z);
     }

@@ -85,6 +85,9 @@ public final class GpuMDICDrawCalls implements AutoCloseable {
         viewport.section.getToAddress(ptr + 64);
         MemoryUtil.memPutInt(ptr + 76, viewport.frameId & 0x7fffffff);
         viewport.innerTranslation.getToAddress(ptr + 80);
+        // Cubism appends cubismRegion and cubismTies (two vec4) to the scene block; a zero region would clip everything.
+        float[] region = me.cortex.voxy.client.compat.CubismCompat.region(viewport);
+        if (region != null) for (int i = 0; i < Math.min(region.length, 8); i++) MemoryUtil.memPutFloat(ptr + 96 + i * 4L, region[i]);
         uploads.commit();
     }
 

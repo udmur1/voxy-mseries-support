@@ -9,8 +9,8 @@ Native Apple Metal renders Voxy LODs; Minecraft and the final IOSurface composit
 | Minecraft / Voxy baseline | 26.3 / upstream 0.2.20-beta |
 | Experimental mod version | 0.2.20-metal.26.3.experimental.1 |
 | Java | JDK 25, arm64 |
-| Fabric Loader / API | 0.19.5 / 0.160.5+26.3 |
-| Sodium | mc26.3-0.9.3-alpha.1-fabric |
+| Fabric Loader / API | 0.20.1 / 0.165.0+26.3 (Cubism needs Loader ≥ 0.20.1) |
+| Sodium | mc26.3-0.9.3-beta.1-fabric |
 | LWJGL | 3.4.3 |
 | Validation host | Apple M3, 8 GB, macOS 26.6 (25G72) |
 
@@ -49,7 +49,7 @@ This creates/uses `run-metal-263`, never a launcher installation. `-Dvoxy.backen
 
 ## Contribution and credits
 
-See [technical report](TECHNICAL_REPORT.md), [Prism installation and troubleshooting](docs/INSTALLATION.md), [technical comparison](docs/METAL_26_3_PORT.md), [complete file inventory](docs/CHANGE_INVENTORY.md), [rights/dependency review](docs/RIGHTS_AND_DEPENDENCIES.md), and [local PR draft](docs/PR_DRAFT.md).
+See [Cubism compatibility](docs/CUBISM.md), [technical report](TECHNICAL_REPORT.md), [Prism installation and troubleshooting](docs/INSTALLATION.md), [technical comparison](docs/METAL_26_3_PORT.md), [complete file inventory](docs/CHANGE_INVENTORY.md), [rights/dependency review](docs/RIGHTS_AND_DEPENDENCIES.md), and [local PR draft](docs/PR_DRAFT.md).
 
 Original Voxy: [MCRcortex](https://github.com/MCRcortex/voxy). Native Metal/GPU contracts and IOSurface foundation: [srjefers/voxy-mseries-support](https://github.com/srjefers/voxy-mseries-support), including its contributors. Commit provenance is recorded in the technical comparison. This does not imply endorsement.
 

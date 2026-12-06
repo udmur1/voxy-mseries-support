@@ -50,6 +50,11 @@ public class UploadStream implements AutoCloseable {
         return this.upload(buffer, 0, buffer.size());
     }
 
+    // Upstream Voxy's signature, kept for add-ons compiled against it.
+    public long upload(me.cortex.voxy.client.core.gl.GlBuffer buffer, long destOffset, long size) {
+        return this.upload((IGpuBuffer) buffer, destOffset, size);
+    }
+
     public long upload(IGpuBuffer buffer, long destOffset, long size) {
         buffer.assertNotFreed();
         if (destOffset < 0 || size <= 0 || size > Integer.MAX_VALUE
@@ -182,8 +187,14 @@ public class UploadStream implements AutoCloseable {
     //A upload instance instead of passing one around by reference
     // MUST ONLY BE USED ON THE RENDER THREAD
     private static final class Global {
-        private static final UploadStream INSTANCE = new UploadStream(1 << 26);
+        private static final UploadStream INSTANCE = UploadStream.INSTANCE != null ? UploadStream.INSTANCE : new UploadStream(1 << 26);
     }
+
+    /**
+     * Upstream Voxy's public global stream, which add-ons compiled against it (e.g. Cubism) reference directly. It is
+     * only created eagerly for the OpenGL renderer; with Metal selected nothing uses the GL stream, so it stays lazy.
+     */
+    public static final UploadStream INSTANCE = me.cortex.voxy.client.core.metal.MetalSupport.selected() ? null : new UploadStream(1 << 26);
 
     public static UploadStream getInstance() { return Global.INSTANCE; }
 
